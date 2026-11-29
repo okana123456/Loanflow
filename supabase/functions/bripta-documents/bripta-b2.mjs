@@ -2,7 +2,7 @@
 // Plain ESM using fetch + WebCrypto so the same code runs in Supabase Edge (Deno) and Node 22+.
 // Never logs object bytes, keys, credentials or signed URLs.
 
-export const BRIPTA_OBJECT_KEY_PATTERN = /^bripta\/docs\/v1\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const BRIPTA_OBJECT_KEY_PATTERN = /^bripta\/(?:docs|photos)\/v1\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const enc = new TextEncoder();
 const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 export const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';

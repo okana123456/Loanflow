@@ -18,6 +18,7 @@ assert.ok(pre.url.endsWith('X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995
 // Bripta client against a fake B2 endpoint.
 const key=newBriptaObjectKey();
 assert.match(key,BRIPTA_OBJECT_KEY_PATTERN);assert.notEqual(newBriptaObjectKey(),key);
+const profileKey=`bripta/photos/v1/${crypto.randomUUID()}`;
 const calls=[];
 const fake=async(url,init={})=>{
   calls.push({url:String(url),init});
@@ -40,6 +41,14 @@ assert.deepEqual([...await b2.download(key,'4_zVERSION')],[1,2,3]);
 assert.match(calls.at(-1).url,/\?versionId=4_zVERSION$/);
 await b2.deleteVersion(key,'4_zVERSION');
 assert.equal(calls.at(-1).init.method,'DELETE');assert.match(calls.at(-1).url,/versionId=4_zVERSION/);
+// Profile photos use a separate private prefix and must pass the same integrity and version checks.
+await b2.putObject(profileKey,new Uint8Array([1,2,3]),'image/jpeg','a'.repeat(64));
+assert.equal(calls.at(-1).init.method,'PUT');
+assert.match(calls.at(-1).url,/\/bripta\/photos\/v1\//);
+assert.deepEqual(await b2.head(profileKey),{size:3,sha256:'a'.repeat(64),version:'4_zVERSION',contentType:'image/jpeg'});
+assert.match(await b2.signedGetUrl(profileKey),/\/bripta\/photos\/v1\//);
+await b2.deleteVersion(profileKey,'4_zVERSION');
+assert.equal(calls.at(-1).init.method,'DELETE');
 await assert.rejects(b2.deleteVersion(key,null),/version is required/);
 const link=new URL(await b2.signedGetUrl(key,{expiresSeconds:86400,contentType:'image/jpeg'}));
 assert.equal(link.searchParams.get('X-Amz-Expires'),'300');
