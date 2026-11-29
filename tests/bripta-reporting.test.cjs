@@ -28,6 +28,22 @@ assert.equal(q.par,200/450*100);
 assert.deepEqual(R.qualityTotals(q.active.concat(q.active)),q,'totals deduplicate loans');
 const split=[R.portfolioQuality(loans.slice(0,2),schedules,'2026-10-02'),R.portfolioQuality(loans.slice(2),schedules,'2026-10-02')];
 assert.deepEqual(R.qualityTotals(split.flatMap(x=>x.active)),q,'combined dashboard uses same calculation');
+const aging=[
+  loan('regular','one',{_current_arrears:40,_current_overdue_days:45}),
+  loan('npl','two',{_current_arrears:70,_current_overdue_days:180}),
+  loan('npl-again','two',{_current_arrears:20,_current_overdue_days:190}),
+  loan('clean','three',{_current_arrears:0,_current_overdue_days:0})
+];
+const separated=R.performanceArrears(aging.concat(aging));
+assert.equal(separated.activeClients,3);
+assert.equal(separated.regularClients,1,'NPL-only clients are excluded from the book-quality arrears count');
+assert.equal(separated.nplClients,1,'multiple NPL loans for one client count as one client');
+assert.equal(separated.nplLoans.length,2,'NPL accounts are counted as loans');
+assert.equal(separated.regularArrears,40);
+assert.equal(separated.nplArrears,90);
+assert.ok(Math.abs(separated.bq-200/3)<1e-9);
+assert.equal(R.performanceArrears(aging.concat(loan('mixed','one',{_current_arrears:5,_current_overdue_days:180}))).regularClients,1,
+  'a client with a regular arrears loan remains in the regular count');
 const irregular=R.portfolioQuality([loan('bad','e',{total_paid:7515,total_payable:7995,outstanding_balance:199.5,arrears_amount:199.5,overdue_days:25})],[schedule('bad1','bad','36238-01-01',4265)],'2026-10-02');
 assert.equal(irregular.arrears,199.5,'preserve accepted balance for historical schedule discrepancy');
 const dueLoans=[loan('a','same',{loan_clients:{full_name:'Mary'},outstanding_balance:90}),loan('b','same',{loan_clients:{full_name:'Mary'},outstanding_balance:80}),loan('c','different',{loan_clients:{full_name:'Mary'}})];
@@ -69,6 +85,7 @@ console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/P
     if(name==='renderOfficerPerformance'){
       assert.ok(main.innerHTML.includes('TOTALS'));
       assert.ok(main.innerHTML.includes('50.0%'));
+      assert.ok(main.innerHTML.includes('NPL Arrears (KES)'));
       assert.ok(main.innerHTML.includes('Migori'));
       assert.equal(context.window._perfRows[0].quality.arrearsClients,1);
     }

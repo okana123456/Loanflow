@@ -5741,6 +5741,7 @@ async function renderOfficerDashboard(){
     const officerState=BriptaReporting.allocatedSchedules(oLoans,oScheds,oReps,todayStr,repaymentBusinessDate);
     const officerQuality=BriptaReporting.portfolioQuality(oLoans,officerState.schedules,todayStr);
     const oActive=officerQuality.active;
+    const arrearsSplit=BriptaReporting.performanceArrears(oActive);
     const oClientIds=new Set(oLoans.map(l=>l.client_id));
 
     // New clients this month registered under loans of this officer
@@ -5753,7 +5754,8 @@ async function renderOfficerDashboard(){
     const olb=oActive.reduce((s,l)=>s+Number(l.outstanding_balance||0),0);
 
     // Total arrears
-    const totalArrears=oActive.reduce((s,l)=>s+Number(l._current_arrears||0),0);
+    const totalArrears=arrearsSplit.regularArrears;
+    const nplArrears=arrearsSplit.nplArrears;
 
     // Active clients (unique clients with active loans under this officer)
     const activeClientIds=new Set(oActive.map(l=>l.client_id));
@@ -5782,8 +5784,8 @@ async function renderOfficerDashboard(){
       .reduce((s,r)=>s+Number(r.amount||0),0);
 
     // Book quality = (active clients - clients in arrears) / active clients × 100
-    const clientsInArrears=officerQuality.arrearsClients;
-    const bookQuality=activeClients>0?((activeClients-clientsInArrears)/activeClients*100):100;
+    const clientsInArrears=arrearsSplit.regularClients;
+    const bookQuality=arrearsSplit.bq;
 
     // Build officer selector HTML (admin only)
     const officerSel=isAdmin?`
@@ -5837,9 +5839,14 @@ async function renderOfficerDashboard(){
           <div class="kpi-sub">Active loans only</div>
         </div>
         <div class="kpi-card" style="border-top:2px solid var(--accent-red)">
-          <div class="kpi-label">Total Arrears</div>
+          <div class="kpi-label">Arrears (excluding NPL)</div>
           <div class="kpi-value" style="color:var(--accent-red);font-size:15px">${fmtMoney(totalArrears)}</div>
           <div class="kpi-sub">${clientsInArrears} clients in arrears</div>
+        </div>
+        <div class="kpi-card" style="border-top:2px solid #7f1d1d">
+          <div class="kpi-label">NPL Arrears (180+ days)</div>
+          <div class="kpi-value" style="color:var(--accent-red);font-size:15px">${fmtMoney(nplArrears)}</div>
+          <div class="kpi-sub">${arrearsSplit.nplLoans.length} accounts · ${arrearsSplit.nplClients} clients</div>
         </div>
         <div class="kpi-card" style="border-top:2px solid var(--accent-green)">
           <div class="kpi-label">Disbursement (Month)</div>
@@ -5903,7 +5910,8 @@ async function renderOfficerDashboard(){
         </div>
         <div class="dash-rate-bar" style="height:10px"><div class="dash-rate-fill" style="width:${Math.min(100,bookQuality).toFixed(1)}%;background:${rateColor(bookQuality)}"></div></div>
         <div style="font-size:11px;color:var(--text-secondary);margin-top:8px">
-          Formula: (Active Clients ${activeClients} − Clients in Arrears ${clientsInArrears}) ÷ Active Clients ${activeClients} × 100
+          Formula: (Active Clients ${activeClients} − Non-NPL Clients in Arrears ${clientsInArrears}) ÷ Active Clients ${activeClients} × 100
+          &nbsp;|&nbsp; ${arrearsSplit.nplClients} NPL clients shown separately
           &nbsp;|&nbsp; ${bookQuality>=80?'🟢 Good':'🔴 Needs attention'}
         </div>
       </div>
@@ -6559,21 +6567,24 @@ function downloadOfficerPerformanceReport(){
   if(!rows.length) return toast('No data to download','warning');
   const nowM = localISODate().slice(0,7);
   const data = rows.map(({o,oLoans,oActive,oLoansMonth,outstanding,overdueLoans,collected})=>{
-    const clientsInArr = new Set(overdueLoans.map(l=>l.client_id)).size;
-    const totalArrAmt  = overdueLoans.reduce((s,l)=>s+Number(l._current_arrears||0),0);
-    const activeCount=new Set(oActive.map(l=>l.client_id||l.id)).size;
-    const bq  = activeCount>0 ? ((activeCount-clientsInArr)/activeCount*100) : 100;
-    const par = outstanding>0 ? (totalArrAmt/outstanding*100) : 0;
+    const split=BriptaReporting.performanceArrears(oActive);
+    const clientsInArr=split.regularClients;
+    const totalArrAmt=split.regularArrears;
+    const activeCount=split.activeClients;
+    const bq=split.bq;
+    const par=outstanding>0 ? ((totalArrAmt+split.nplArrears)/outstanding*100) : 0;
     const disbMonth = oLoansMonth.reduce((s,l)=>s+Number(l.principal_amount||0),0);
     return {
       'Officer':           o.name||o.email,
       'Branch':            officerPortfolioBranchLabel(o,oActive),
       'Active Clients':    activeCount,
-      'ACC Arrears (Clients)': clientsInArr,
+      'ACC Arrears (Clients, excl. NPL)': clientsInArr,
       'BQ %':              Number(bq.toFixed(2)),
       'OLB (KES)':         Number(outstanding.toFixed(2)),
-      'Arrears (KES)':     Number(totalArrAmt.toFixed(2)),
-      'PAR %':             Number(par.toFixed(2)),
+      'Arrears (KES, excl. NPL)': Number(totalArrAmt.toFixed(2)),
+      'NPL Accounts (180+ Days)': split.nplLoans.length,
+      'NPL Arrears (KES)': Number(split.nplArrears.toFixed(2)),
+      'PAR % (incl. NPL)': Number(par.toFixed(2)),
       'Collections Month (KES)': Number(collected.toFixed(2)),
       'Disbursed Month (KES)':   Number(disbMonth.toFixed(2))
     };
@@ -6581,15 +6592,18 @@ function downloadOfficerPerformanceReport(){
 
   // Ratios of combined totals, not averages of officer percentages.
   const totals=BriptaReporting.qualityTotals(rows.flatMap(r=>r.oActive));
+  const totalSplit=BriptaReporting.performanceArrears(rows.flatMap(r=>r.oActive));
   data.push({
     'Officer':           'TOTALS',
     'Branch':            '',
     'Active Clients':    totals.clients,
-    'ACC Arrears (Clients)': totals.arrearsClients,
-    'BQ %':              Number(totals.bq.toFixed(2)),
+    'ACC Arrears (Clients, excl. NPL)': totalSplit.regularClients,
+    'BQ %':              Number(totalSplit.bq.toFixed(2)),
     'OLB (KES)':         Number(rows.reduce((s,r)=>s+r.outstanding,0).toFixed(2)),
-    'Arrears (KES)':     Number(rows.reduce((s,r)=>s+r.overdueLoans.reduce((x,l)=>x+Number(l._current_arrears||0),0),0).toFixed(2)),
-    'PAR %':             Number(totals.par.toFixed(2)),
+    'Arrears (KES, excl. NPL)': Number(totalSplit.regularArrears.toFixed(2)),
+    'NPL Accounts (180+ Days)': totalSplit.nplLoans.length,
+    'NPL Arrears (KES)': Number(totalSplit.nplArrears.toFixed(2)),
+    'PAR % (incl. NPL)': Number(totals.par.toFixed(2)),
     'Collections Month (KES)': Number(rows.reduce((s,r)=>s+r.collected,0).toFixed(2)),
     'Disbursed Month (KES)':   Number(rows.reduce((s,r)=>s+r.oLoansMonth.reduce((x,l)=>x+Number(l.principal_amount||0),0),0).toFixed(2))
   });
@@ -6598,8 +6612,8 @@ function downloadOfficerPerformanceReport(){
 
   // Column widths
   ws['!cols'] = [
-    {wch:22},{wch:10},{wch:14},{wch:18},{wch:8},
-    {wch:14},{wch:14},{wch:8},{wch:20},{wch:20}
+    {wch:22},{wch:16},{wch:14},{wch:28},{wch:8},
+    {wch:14},{wch:26},{wch:24},{wch:20},{wch:18},{wch:24},{wch:24}
   ];
 
   // Header row styling hint (works in Excel)
@@ -6664,6 +6678,7 @@ async function renderOfficerPerformance(){
     });
 
     const performanceTotals=BriptaReporting.qualityTotals(rows.flatMap(r=>r.oActive));
+    const performanceSplit=BriptaReporting.performanceArrears(rows.flatMap(r=>r.oActive));
     main.innerHTML=`
       <div class="page-header">
         <h1>Officer Performance Dashboard</h1>
@@ -6673,22 +6688,24 @@ async function renderOfficerPerformance(){
           <button class="btn btn-primary btn-sm" onclick="downloadOfficerPerformanceReport()">⬇ Download Report</button>
         </div>
       </div>
-      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">Period: <strong>${nowM}</strong> (current month) | ${viewSelf?'Your performance':'All officers'}</p>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:6px">Period: <strong>${nowM}</strong> (current month) | ${viewSelf?'Your performance':'All officers'}</p>
+      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:16px">NPL means 180 or more days overdue. NPL accounts and their arrears are shown separately; PAR still includes all arrears.</p>
 
       <div class="table-wrap" style="margin-bottom:24px">
         <table>
           <thead><tr>
-            <th>Officer</th><th>Branch</th><th>Active Clients</th><th>ACC Arrears</th>
-            <th>BQ %</th><th>OLB (KES)</th><th>Arrears (KES)</th><th>PAR %</th>
+            <th>Officer</th><th>Branch</th><th>Active Clients</th><th>ACC Arrears (excl. NPL)</th>
+            <th>BQ %</th><th>OLB (KES)</th><th>Arrears (excl. NPL)</th><th>NPL Accounts</th><th>NPL Arrears (KES)</th><th>PAR % (incl. NPL)</th>
             <th>Collections (Month)</th><th>Disbursed (Month)</th>
           </tr></thead>
           <tbody>
             ${rows.map(({o,oLoans,oActive,oClientIds,portfolio,outstanding,overdueLoans,collected,oLoansMonth})=>{
-              const clientsInArr=new Set(overdueLoans.map(l=>l.client_id)).size;
-              const totalArrAmt=overdueLoans.reduce((s,l)=>s+Number(l._current_arrears||0),0);
-              const activeCount=new Set(oActive.map(l=>l.client_id||l.id)).size;
-              const bq=activeCount>0?((activeCount-clientsInArr)/activeCount*100):100;
-              const par=outstanding>0?(totalArrAmt/outstanding*100):0;
+              const split=BriptaReporting.performanceArrears(oActive);
+              const clientsInArr=split.regularClients;
+              const totalArrAmt=split.regularArrears;
+              const activeCount=split.activeClients;
+              const bq=split.bq;
+              const par=outstanding>0?((totalArrAmt+split.nplArrears)/outstanding*100):0;
               const disbMonth=oLoansMonth.reduce((s,l)=>s+Number(l.principal_amount||0),0);
               const bqColor=bq>=80?'var(--accent-green)':bq>=60?'var(--accent-yellow)':'var(--accent-red)';
               const parColor=par<=5?'var(--accent-green)':par<=15?'var(--accent-yellow)':'var(--accent-red)';
@@ -6700,21 +6717,25 @@ async function renderOfficerPerformance(){
                 '<td><strong style="color:'+bqColor+'">'+bq.toFixed(1)+'%</strong></td>' +
                 '<td>'+fmtMoney(outstanding)+'</td>' +
                 '<td style="color:var(--accent-red)">'+fmtMoney(totalArrAmt)+'</td>' +
+                '<td><span class="badge badge-red">'+split.nplLoans.length+'</span></td>' +
+                '<td style="color:var(--accent-red)">'+fmtMoney(split.nplArrears)+'</td>' +
                 '<td><strong style="color:'+parColor+'">'+par.toFixed(1)+'%</strong></td>' +
                 '<td><strong style="color:var(--accent-green)">'+fmtMoney(collected)+'</strong></td>' +
                 '<td>'+fmtMoney(disbMonth)+'</td>' +
               '</tr>';
-            }).join('')||'<tr><td colspan="10" style="text-align:center;color:var(--text-secondary)">No officer data found</td></tr>'}
+            }).join('')||'<tr><td colspan="12" style="text-align:center;color:var(--text-secondary)">No officer data found</td></tr>'}
           </tbody>
           <tfoot>
             <tr style="font-weight:700;background:rgba(255,255,255,0.04)">
               <td><strong>TOTALS</strong></td>
               <td></td>
-              <td><strong>${performanceTotals.clients}</strong></td>
-              <td><strong>${performanceTotals.arrearsClients}</strong></td>
-              <td><strong>${performanceTotals.bq.toFixed(1)}%</strong></td>
+              <td><strong>${performanceSplit.activeClients}</strong></td>
+              <td><strong>${performanceSplit.regularClients}</strong></td>
+              <td><strong>${performanceSplit.bq.toFixed(1)}%</strong></td>
               <td><strong>${fmtMoney(rows.reduce((s,r)=>s+r.outstanding,0))}</strong></td>
-              <td><strong style="color:var(--accent-red)">${fmtMoney(rows.reduce((s,r)=>s+r.overdueLoans.reduce((x,l)=>x+Number(l._current_arrears||0),0),0))}</strong></td>
+              <td><strong style="color:var(--accent-red)">${fmtMoney(performanceSplit.regularArrears)}</strong></td>
+              <td><strong>${performanceSplit.nplLoans.length}</strong></td>
+              <td><strong style="color:var(--accent-red)">${fmtMoney(performanceSplit.nplArrears)}</strong></td>
               <td><strong>${performanceTotals.par.toFixed(1)}%</strong></td>
               <td><strong style="color:var(--accent-green)">${fmtMoney(rows.reduce((s,r)=>s+r.collected,0))}</strong></td>
               <td><strong>${fmtMoney(rows.reduce((s,r)=>s+r.oLoansMonth.reduce((x,l)=>x+Number(l.principal_amount||0),0),0))}</strong></td>

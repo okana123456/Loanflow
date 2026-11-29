@@ -59,6 +59,19 @@
     const outstanding=active.reduce((a,l)=>a+n(l.outstanding_balance),0),arrears=overdue.reduce((a,l)=>a+n(l._current_arrears),0);
     return {active,overdue,clients,arrearsClients,outstanding,arrears,bq:clients?(clients-arrearsClients)/clients*100:100,par:outstanding?arrears/outstanding*100:0};
   }
+  function performanceArrears(active){
+    active=unique(active).filter(l=>l.status==='active'&&n(l.outstanding_balance)>.01);
+    const overdue=active.filter(l=>n(l._current_arrears)>.01);
+    const nplLoans=overdue.filter(l=>n(l._current_overdue_days)>=180);
+    const regularLoans=overdue.filter(l=>n(l._current_overdue_days)<180);
+    const activeClients=new Set(active.map(clientKey)).size;
+    const regularClients=new Set(regularLoans.map(clientKey)).size;
+    const nplClients=new Set(nplLoans.map(clientKey)).size;
+    const regularArrears=regularLoans.reduce((sum,l)=>sum+n(l._current_arrears),0);
+    const nplArrears=nplLoans.reduce((sum,l)=>sum+n(l._current_arrears),0);
+    return {activeClients,regularClients,nplClients,regularLoans,nplLoans,regularArrears,nplArrears,
+      bq:activeClients?(activeClients-regularClients)/activeClients*100:100};
+  }
   function dueClients(schedules,loans){
     const lm=new Map(loans.map(l=>[l.id,l])),groups=new Map();
     for(const s of unique(schedules)){const l=lm.get(s.loan_id);if(!l||l.status!=='active'||n(l.outstanding_balance)<=.01)continue;
@@ -71,6 +84,6 @@
   }
   function actorName(log,staff){if(!log.user_id)return 'System';const found=staff.filter(s=>s.id===log.user_id||s.auth_user_id===log.user_id);
     const names=[...new Set(found.map(s=>String(s.name||'').trim()).filter(Boolean))];return names.length===1?names[0]:log.user_id?'Former or unknown staff':'System';}
-  const api={allocatedSchedules,periodCollection,portfolioQuality,qualityTotals,dueClients,actorName};
+  const api={allocatedSchedules,periodCollection,portfolioQuality,qualityTotals,performanceArrears,dueClients,actorName};
   if(typeof module!=='undefined')module.exports=api;root.BriptaReporting=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
