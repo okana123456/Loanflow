@@ -111,7 +111,8 @@ async function handleProfileUpload(actor: Actor, form: FormData) {
   // Check access before uploading private data to B2.
   const { data: existing, error: accessError } = await admin.rpc('bripta_b2_profile_lookup', { p_uid: actor.uid, p_email: actor.email, p_client: clientId });
   if (accessError) return json({ ok: false, message: safeMessage(accessError, 'Could not check photo access.') }, dbStatus(accessError));
-  const key = `bripta/photos/v1/${crypto.randomUUID()}`, digest = await sha256Hex(bytes);
+  // Use the same private B2 prefix as working client-document uploads.
+  const key = `bripta/docs/v1/${crypto.randomUUID()}`, digest = await sha256Hex(bytes);
   if (previous === 'b2' && existing?.[0]?.sha256 === digest)
     return json({ ok: true, status: 'unchanged', storage: 'b2' });
   const put = await store().putObject(key, bytes, 'image/jpeg', digest);
