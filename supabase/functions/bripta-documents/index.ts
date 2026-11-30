@@ -270,7 +270,7 @@ Deno.serve(async req => {
     return json({ ok: false, message: 'Unknown action.' }, 400);
   } catch (error) {
     const step = error instanceof Error ? String((error as { step?: string }).step || error.message).replace(/[^a-z_]/gi, '').slice(0, 40) : 'unknown';
-    console.error('bripta-documents failed', action, step);
+    console.error('bripta-documents failed', action, step, error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : null);
     return json({ ok: false, message: 'Document service error; nothing was changed.' }, 500);
   }
 });
