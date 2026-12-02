@@ -436,7 +436,7 @@ serve(async (req) => {
     const newTotalPaid = Number((Number(loan.total_paid || 0) + loanPortion).toFixed(2));
     const newBalance = Math.max(0, Number((Number(loan.outstanding_balance || 0) - loanPortion).toFixed(2)));
 
-    await supabase
+    const { error: loanUpdateError } = await supabase
       .from("loans")
       .update({
         total_paid: newTotalPaid,
@@ -446,6 +446,13 @@ serve(async (req) => {
         overdue_days: newBalance <= 0 ? 0 : overdueDays,
       })
       .eq("id", loan.id);
+    if (loanUpdateError) throw loanUpdateError;
+
+    const { error: smsBalanceError } = await supabase
+      .from("loan_repayments")
+      .update({ sms_balance_after: newBalance })
+      .eq("id", repayment.id);
+    if (smsBalanceError) throw smsBalanceError;
 
     if (queueId) {
       await supabase

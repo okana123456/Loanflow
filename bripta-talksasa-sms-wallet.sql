@@ -8,6 +8,9 @@ begin;
 
 create extension if not exists pgcrypto;
 
+alter table public.loan_repayments
+  add column if not exists sms_balance_after numeric(14,2);
+
 create table if not exists public.bripta_sms_wallets (
   business_id text primary key,
   credits_purchased bigint not null default 0 check (credits_purchased >= 0),
@@ -15,9 +18,12 @@ create table if not exists public.bripta_sms_wallets (
   low_balance_threshold integer not null default 100 check (low_balance_threshold >= 0),
   sender_id text not null default 'BRIPTA',
   enabled boolean not null default true,
+  balance_guard_activated_at timestamptz not null default now(),
   activated_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.bripta_sms_wallets
+  add column if not exists balance_guard_activated_at timestamptz not null default now();
 
 create table if not exists public.bripta_sms_topups (
   id uuid primary key default gen_random_uuid(),
@@ -150,6 +156,64 @@ for each row execute function public.bripta_queue_repayment_sms();
 
 -- Atomically reserves SMS credits and returns the final, post-payment loan
 -- balance. Only the Edge Function service role may execute this function.
+create or replace function public.bripta_finalize_repayment_sms_balance(
+  p_repayment_id uuid, p_balance numeric
+) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_repayment public.loan_repayments%rowtype;
+  v_loan public.loans%rowtype;
+begin
+  if p_balance is null or p_balance < 0 then
+    raise exception 'Invalid post-payment balance';
+  end if;
+
+  select * into v_repayment from public.loan_repayments
+  where id = p_repayment_id for update;
+  if v_repayment.id is null then
+    raise exception 'Repayment not found';
+  end if;
+  if pg_catalog.current_setting('request.jwt.claim.role', true) is distinct from 'service_role'
+     and not exists (
+       select 1 from public.loan_staff s
+       where s.id = v_repayment.collected_by
+         and s.business_id = v_repayment.business_id
+         and s.is_active = true
+         and (s.auth_user_id = auth.uid()
+           or (s.auth_user_id is null and pg_catalog.lower(s.email) = pg_catalog.lower(auth.jwt()->>'email')))
+     ) then
+    raise exception 'Not authorized to finalize this repayment';
+  end if;
+
+  select * into v_loan from public.loans where id = v_repayment.loan_id;
+  if v_loan.id is null or v_loan.business_id <> v_repayment.business_id
+     or pg_catalog.round(v_loan.outstanding_balance::numeric, 2) <> pg_catalog.round(p_balance, 2) then
+    raise exception 'Saved loan balance does not match this repayment';
+  end if;
+  if exists (
+    select 1 from public.loan_repayments later
+    where later.loan_id = v_repayment.loan_id
+      and later.created_at > v_repayment.created_at
+  ) then
+    raise exception 'A later repayment exists; review this SMS balance manually';
+  end if;
+  if v_repayment.sms_balance_after is not null
+     and pg_catalog.round(v_repayment.sms_balance_after, 2) <> pg_catalog.round(p_balance, 2) then
+    raise exception 'Repayment SMS balance was already finalized differently';
+  end if;
+
+  update public.loan_repayments
+  set sms_balance_after = pg_catalog.round(p_balance, 2)
+  where id = p_repayment_id and sms_balance_after is null;
+end;
+$$;
+
+revoke all on function public.bripta_finalize_repayment_sms_balance(uuid,numeric) from public,anon;
+grant execute on function public.bripta_finalize_repayment_sms_balance(uuid,numeric) to authenticated,service_role;
+
 create or replace function public.bripta_claim_repayment_sms(p_repayment_id uuid)
 returns jsonb
 language plpgsql
@@ -200,14 +264,24 @@ begin
     return jsonb_build_object('ok',false,'code','missing_phone');
   end if;
 
+  -- A repayment is inserted before the loan update. Do not send its SMS
+  -- until the writer has saved the balance immediately after that payment.
+  -- Older queued messages predate this guard and retain their old behavior.
+  if v_outbox.business_id='BIZ-B3F5E5D9'
+     and coalesce(v_repayment.loan_portion,0)>0
+     and v_repayment.created_at>=v_wallet.balance_guard_activated_at
+     and v_repayment.sms_balance_after is null then
+    return jsonb_build_object('ok',false,'code','balance_pending','outbox_id',v_outbox.id);
+  end if;
+
   v_first_name=split_part(trim(coalesce(v_client.full_name,'Client')),' ',1);
   v_amount_text=case
     when round(v_repayment.amount,2)=trunc(v_repayment.amount) then to_char(v_repayment.amount,'FM999G999G999G990')
     else to_char(v_repayment.amount,'FM999G999G999G990D00') end;
   v_balance_text=case
-    when round(greatest(0,coalesce(v_loan.outstanding_balance,0)),2)=trunc(greatest(0,coalesce(v_loan.outstanding_balance,0)))
-      then to_char(greatest(0,coalesce(v_loan.outstanding_balance,0)),'FM999G999G999G990')
-    else to_char(greatest(0,coalesce(v_loan.outstanding_balance,0)),'FM999G999G999G990D00') end;
+    when round(greatest(0,coalesce(v_repayment.sms_balance_after,v_loan.outstanding_balance,0)),2)=trunc(greatest(0,coalesce(v_repayment.sms_balance_after,v_loan.outstanding_balance,0)))
+      then to_char(greatest(0,coalesce(v_repayment.sms_balance_after,v_loan.outstanding_balance,0)),'FM999G999G999G990')
+    else to_char(greatest(0,coalesce(v_repayment.sms_balance_after,v_loan.outstanding_balance,0)),'FM999G999G999G990D00') end;
   v_message='Thank you '||v_first_name||', we received your KES '||v_amount_text||'. Your Bripta Enterprises balance is KES '||v_balance_text||'.';
   v_segments=case when char_length(v_message)<=160 then 1 else ceil(char_length(v_message)/153.0)::integer end;
 

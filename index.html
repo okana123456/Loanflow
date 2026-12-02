@@ -2560,6 +2560,7 @@ async function openAddClientModal(){
     <div class="form-group"><label>Daily Income (KES)</label><input class="input" type="number" id="cIncome" placeholder="e.g. 500"></div>
     <div style="padding:8px 12px;background:rgba(139,92,246,0.08);border:1px solid rgba(139,92,246,0.25);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--text-secondary)">🔒 <strong>Guarantor Details</strong></div>
     <div class="form-row"><div class="form-group"><label>Guarantor Full Name</label><input class="input" id="cNokName"></div><div class="form-group"><label>Guarantor Phone</label><input class="input" id="cNokPhone"></div></div>
+    <div class="form-group"><label>Guarantor National ID No</label><input class="input" id="cNokIdNo" placeholder="Required when adding a guarantor"></div>
     <div class="form-group"><label>Guarantor Relationship</label><input class="input" id="cNokRel" placeholder="e.g. Spouse, Sibling, Friend"></div>
     ${clientDocumentInputs()}
     <div class="form-group"><label>Notes</label><textarea class="textarea" id="cNotes"></textarea></div>
@@ -2576,6 +2577,9 @@ async function openAddClientModal(){
 async function saveClient(){
   const name=$('#cName').value.trim();const idNo=$('#cIdNo').value.trim();const phone=$('#cPhone').value.trim();
   if(!name||!idNo||!phone)return toast('Name, ID No, and Phone are required','warning');
+  const guarantorName=$('#cNokName').value.trim(),guarantorPhone=$('#cNokPhone').value.trim(),guarantorId=$('#cNokIdNo').value.trim();
+  if((guarantorName||guarantorPhone)&&!guarantorId)return toast('Enter the guarantor National ID number','warning');
+  if(guarantorId.replace(/[^a-z0-9]/gi,'').toUpperCase()===idNo.replace(/[^a-z0-9]/gi,'').toUpperCase())return toast('Client and guarantor cannot have the same National ID','error');
   let documents;
   try{documents=selectedClientDocuments();}catch(error){return toast(error.message,'warning');}
   const btn=document.getElementById('btnSaveClient');
@@ -2607,7 +2611,7 @@ async function saveClient(){
     }
     const officerTag = assignedOfficerId ? ` [OFFICER:${assignedOfficerId}]` : '';
     const taggedNotes=(userNotes?userNotes+' ':'')+officerTag;
-    const rec={full_name:name,id_number:idNo,phone,email:$('#cEmail').value,gender:$('#cGender').value,dob:$('#cDob').value||null,address:$('#cAddress').value,occupation:$('#cOccupation').value,employer:$('#cEmployer').value,monthly_income:Number($('#cIncome').value)||0,next_of_kin_name:$('#cNokName').value,next_of_kin_phone:$('#cNokPhone').value,next_of_kin_relation:$('#cNokRel').value,notes:taggedNotes,loan_officer_id:assignedOfficerId||null,branch_id:$('#cBranch')?.value||currentUser.branch_id||selectedBranchId,business_id:currentUser?.business_id,created_by:currentUser?.id};
+    const rec={full_name:name,id_number:idNo,phone,email:$('#cEmail').value,gender:$('#cGender').value,dob:$('#cDob').value||null,address:$('#cAddress').value,occupation:$('#cOccupation').value,employer:$('#cEmployer').value,monthly_income:Number($('#cIncome').value)||0,next_of_kin_name:guarantorName,next_of_kin_phone:guarantorPhone,next_of_kin_id_number:guarantorId||null,next_of_kin_relation:$('#cNokRel').value,notes:taggedNotes,loan_officer_id:assignedOfficerId||null,branch_id:$('#cBranch')?.value||currentUser.branch_id||selectedBranchId,business_id:currentUser?.business_id,created_by:currentUser?.id};
     const{data,error}=await sb('loan_clients').insert(rec).select().single();
     if(error)throw error;
     // Store officer assignment in caches
@@ -2749,6 +2753,7 @@ async function editClient(id){
       <div class="form-group"><label>Next of Kin Name</label><input class="input" id="ecNokName" value="${(c.next_of_kin_name||'').replace(/"/g,'&quot;')}"></div>
       <div class="form-group"><label>Next of Kin Phone</label><input class="input" id="ecNokPhone" value="${(c.next_of_kin_phone||'').replace(/"/g,'&quot;')}"></div>
     </div>
+    <div class="form-group"><label>Guarantor National ID No</label><input class="input" id="ecNokIdNo" value="${(c.next_of_kin_id_number||'').replace(/"/g,'&quot;')}"></div>
     <div class="modal-actions">
       ${hasRole('admin')?`<button class="btn btn-danger" style="margin-right:auto" onclick="deleteClient('${c.id}')">Delete Client</button>`:''}
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -2763,6 +2768,8 @@ async function updateClient(id){
   try{
     const idNo=($('#ecIdNo').value||'').trim();
     const phone=($('#ecPhone').value||'').trim();
+    const guarantorId=($('#ecNokIdNo')?.value||'').trim();
+    if(guarantorId&&guarantorId.replace(/[^a-z0-9]/gi,'').toUpperCase()===idNo.replace(/[^a-z0-9]/gi,'').toUpperCase())return toast('Client and guarantor cannot have the same National ID','error');
     // Normalize phone — ensure 07... format (fix imported phones like 712345678)
     let normPhone=phone;
     if(phone.startsWith('254')&&phone.length===12) normPhone='0'+phone.slice(3);
@@ -2775,7 +2782,7 @@ async function updateClient(id){
         return toast('Another client already has this ID number','error');
       }
     }
-    const upd={full_name:($('#ecName').value||'').trim(),id_number:idNo||null,phone:normPhone||null,alternative_phone:($('#ecAltPhone')?.value||'').trim()||null,email:($('#ecEmail')?.value||'').trim()||null,gender:$('#ecGender')?.value||null,occupation:($('#ecOccupation')?.value||'').trim()||null,monthly_income:Number($('#ecIncome')?.value)||null,address:($('#ecAddress')?.value||'').trim()||null,dob:$('#ecDob')?.value||null,next_of_kin_name:($('#ecNokName')?.value||'').trim()||null,next_of_kin_phone:($('#ecNokPhone')?.value||'').trim()||null,next_of_kin_relation:($('#ecNokRelation')?.value||'').trim()||null};
+    const upd={full_name:($('#ecName').value||'').trim(),id_number:idNo||null,phone:normPhone||null,alternative_phone:($('#ecAltPhone')?.value||'').trim()||null,email:($('#ecEmail')?.value||'').trim()||null,gender:$('#ecGender')?.value||null,occupation:($('#ecOccupation')?.value||'').trim()||null,monthly_income:Number($('#ecIncome')?.value)||null,address:($('#ecAddress')?.value||'').trim()||null,dob:$('#ecDob')?.value||null,next_of_kin_name:($('#ecNokName')?.value||'').trim()||null,next_of_kin_phone:($('#ecNokPhone')?.value||'').trim()||null,next_of_kin_id_number:guarantorId||null,next_of_kin_relation:($('#ecNokRelation')?.value||'').trim()||null};
     // Remove undefined/null keys that might cause schema errors
     Object.keys(upd).forEach(k=>{if(upd[k]===null||upd[k]===undefined)delete upd[k];});
     const{error}=await sb('loan_clients').update(upd).eq('id',id);
@@ -4306,11 +4313,14 @@ async function confirmMpesaPayment(queueId,billRef,amount,transId){
     const mpNewBalance=mpMinInt.adjusted
       ? Number(mpLoanRef.outstanding_balance||0)
       : Number(Math.max(0,Number(loan.outstanding_balance||0)-allocation.loanPortion).toFixed(2));
-    await sb('loans').update({
+    const {error:mpLoanUpdateError}=await sb('loans').update({
       total_paid: mpNewPaid,
       outstanding_balance: mpNewBalance,
       status: mpNewBalance <= 0 ? 'completed' : mpLoanRef.status
     }).eq('id', loan.id);
+    if(mpLoanUpdateError)throw mpLoanUpdateError;
+    const {error:mpSmsBalanceError}=await supabaseClient.rpc('bripta_finalize_repayment_sms_balance',{p_repayment_id:repayment.id,p_balance:mpNewBalance});
+    if(mpSmsBalanceError)throw mpSmsBalanceError;
     await sb('mpesa_callback_queue').update({confirmed:true,loan_id:loan.id,repayment_id:repayment?.id||null}).eq('id',queueId);
     triggerRepaymentSms(repayment?.id);
     await audit('mpesa_payment_confirmed','loan_repayments',null,null,rec);
@@ -4673,6 +4683,9 @@ async function savePayment(){
       arrears_amount:newBalance<=0?0:Number(Math.min(newBalance,Math.max(0,newArrears)).toFixed(2))
     }).eq('id',loanId).eq('business_id',currentUser.business_id).select('*').single();
     if(loanUpdateError)throw loanUpdateError;
+
+    const {error:smsBalanceError}=await supabaseClient.rpc('bripta_finalize_repayment_sms_balance',{p_repayment_id:repayment.id,p_balance:newBalance});
+    if(smsBalanceError)throw smsBalanceError;
 
     await Promise.all([
       upsertBriptaCachedRows('loans',[updatedLoan]),
@@ -6505,13 +6518,16 @@ async function confirmSuspenseMatch(entryId, entryType, amount, ref){
     const newBal=minIntResult.adjusted
       ? Number(loanRef.outstanding_balance||0)
       : Number(Math.max(0,Number(loan.outstanding_balance||0)-allocation.loanPortion).toFixed(2));
-    await sb('loans').update({
+    const {error:suspenseLoanUpdateError}=await sb('loans').update({
       total_paid:newPaid,
       outstanding_balance:newBal,
       status:newBal<=0?'completed':loanRef.status,
       overdue_days:newBal<=0?0:newOverdueDays,
       arrears_amount:newBal<=0?0:Number(Math.min(newBal,Math.max(0,newArrears)).toFixed(2))
     }).eq('id',loanId);
+    if(suspenseLoanUpdateError)throw suspenseLoanUpdateError;
+    const {error:suspenseSmsBalanceError}=await supabaseClient.rpc('bripta_finalize_repayment_sms_balance',{p_repayment_id:repayment.id,p_balance:newBal});
+    if(suspenseSmsBalanceError)throw suspenseSmsBalanceError;
 
     triggerRepaymentSms(repayment?.id);
 
