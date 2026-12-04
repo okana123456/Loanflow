@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const R=require('../bripta-reporting.js');
+const CollectionTracking=require('../collection-tracking.js');
 const loan=(id,client_id,extra={})=>({id,client_id,status:'active',total_payable:200,total_paid:100,outstanding_balance:100,...extra});
 const schedule=(id,loan_id,due_date,total_paid=0)=>({id,loan_id,due_date,total_due:100,total_paid});
 const l=loan('l','c');
@@ -55,8 +56,9 @@ assert.equal(R.actorName({user_id:'missing'},[]),'Former or unknown staff');
 const html=fs.readFileSync(new URL('../index.html',`file://${__filename.replace(/\\/g,'/')}`),'utf8');
 for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))if(m[1].trim())new vm.Script(m[1]);
 assert.ok(html.includes('<script src="bripta-reporting.js"></script>'));
+assert.ok(html.includes('<script src="collection-tracking.js"></script>'));
 // Execute the actual HTML renderer with two loans for one client.
-const context=vm.createContext({BriptaReporting:R,window:{_staffMap:{}},canonicalLoanOfficerId:x=>x,hasRole:()=>true,escapeHtml:x=>String(x),fmtMoney:x=>String(x)});
+const context=vm.createContext({BriptaReporting:R,CollectionTracking,window:{_staffMap:{}},canonicalLoanOfficerId:x=>x,hasRole:()=>true,escapeHtml:x=>String(x),fmtMoney:x=>String(x)});
 const fn=html.slice(html.indexOf('function buildDueTodayTable('),html.indexOf('async function loadDueByDate('));
 vm.runInContext(fn,context);
 const rendered=context.buildDueTodayTable([schedule('1','a','2026-10-02'),schedule('2','b','2026-10-02')],dueLoans,[],'2026-10-02');
@@ -69,7 +71,7 @@ console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/P
   Object.assign(context,{
     $:()=>main,document:{getElementById:()=>null},charts:{},currentUser:{id:'juma',business_id:'BIZ-B3F5E5D9',name:'Juma Gad',role:'admin'},
     selectedBranchId:null,cachedData:{loans:loans.map(l=>({...l,loan_officer_id:'juma'})),schedules,repayments:[],applications:[],clients:[],staff:[{id:'juma',name:'Juma Gad',role:'loan_officer',is_active:true}]},
-    loadBriptaTables:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',repaymentBusinessDate:date,
+    loadBriptaTables:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',kenyaDateISO:()=> '2026-10-02',shiftISODate:(d,n)=>d,repaymentBusinessDate:date,
     fmtDate:x=>x,fmtLongDate:x=>x,statusBadge:x=>x,branchName:()=> 'Migori',getDateFilterHtml:()=>'',appFilters:{dashboard:{type:'this_month'}},
     filterByDate:rows=>rows,toast:message=>errors.push(message)
   });
