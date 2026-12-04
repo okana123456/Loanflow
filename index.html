@@ -328,7 +328,7 @@ tr:hover{background:rgba(255,213,0,.18)}
 </div>
 
 <script src="bripta-reporting.js"></script>
-<script src="collection-tracking.js"></script>
+<script src="collection-tracking.js?v=20261204"></script>
 <script src="bripta-client-documents.js"></script>
 <script src="bripta-financial-statements.js"></script>
 <script>
@@ -605,16 +605,23 @@ async function loadBriptaTables(tables,{force=false}={}){
   hydrateBriptaRelations();
   return cachedData;
 }
-async function refreshBriptaReports(section){
+async function refreshBriptaReports(section,button){
+  const originalLabel=button?.textContent;
+  if(button){button.disabled=true;button.textContent='Refreshing...';}
   try{
     const tables=section==='repayments'
       ? ['loan_clients','loans','loan_repayments']
       : section==='officer_dashboard'||section==='officer_performance'
-        ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff']
+        ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications']
         : ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications'];
     await loadBriptaTables(tables,{force:true});
-    navigateTo(section);
+    if(currentSection!==section)return;
+    if(section==='dashboard')await renderDashboard(true);
+    else if(section==='officer_performance')await renderOfficerPerformance(true);
+    else navigateTo(section);
+    toast('Latest records loaded','success');
   }catch(e){toast('Could not refresh: '+e.message,'error');}
+  finally{if(button?.isConnected){button.disabled=false;button.textContent=originalLabel;}}
 }
 async function refreshBriptaArrears(){
   try{
@@ -1999,12 +2006,12 @@ if(lbl) lbl.textContent = isToday ? `— Today, ${fmtLongDate(dateStr)}` : isFut
   if(tbl) tbl.innerHTML = buildDueTodayTable(scheds2, allLoans, allReps, dateStr);
 }
 
-async function renderDashboard(){
+async function renderDashboard(skipLoad=false){
   const main=$('#mainContent');
   if(!currentUser?.business_id) return;
   try{
     const todayFetch=today();
-    await loadBriptaTables(['loan_clients','loans','loan_schedules','loan_repayments','loan_applications']);
+    if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_schedules','loan_repayments','loan_applications']);
     const allLoans=(cachedData.loans||[]).slice();
     const allScheds=(cachedData.schedules||[]).slice();
     const todayScheds=allScheds.filter(s=>s.due_date===todayFetch);
@@ -2103,7 +2110,7 @@ async function renderDashboard(){
               <h1 style="margin:0">Dashboard</h1>
               <div style="font-size:13px;color:var(--text-secondary);margin-top:3px">${fmtLongDate(todayStr)}</div>
             </div>
-            <button class="btn btn-outline" onclick="refreshBriptaReports('dashboard')">Refresh</button>
+            <button class="btn btn-outline" onclick="refreshBriptaReports('dashboard',this)">Refresh</button>
         </div>
         ${getDateFilterHtml('dashboard')}
       </div>
@@ -6646,11 +6653,11 @@ function downloadOfficerPerformanceReport(){
   toast('Report downloaded','success');
 }
 
-async function renderOfficerPerformance(){
+async function renderOfficerPerformance(skipLoad=false){
   const main=$('#mainContent');
   main.innerHTML='<div class="loading-overlay"><div class="spinner"></div></div>';
   try{
-    await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_applications','loan_staff','loan_schedules']);
+    if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_applications','loan_staff','loan_schedules']);
     const allLoans=cachedData.loans||[];
     const allReps=cachedData.repayments||[];
     const allApps=cachedData.applications||[];
@@ -6700,7 +6707,7 @@ async function renderOfficerPerformance(){
       <div class="page-header">
         <h1>Officer Performance Dashboard</h1>
         <div style="display:flex;gap:8px">
-          <button class="btn btn-outline btn-sm" onclick="refreshBriptaReports('officer_performance')">Refresh</button>
+          <button class="btn btn-outline btn-sm" onclick="refreshBriptaReports('officer_performance',this)">Refresh</button>
           <button class="btn btn-outline btn-sm" onclick="navigateTo('officer_dashboard')">📊 Individual Dashboard</button>
           <button class="btn btn-primary btn-sm" onclick="downloadOfficerPerformanceReport()">⬇ Download Report</button>
         </div>

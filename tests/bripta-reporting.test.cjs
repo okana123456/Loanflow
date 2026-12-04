@@ -56,7 +56,7 @@ assert.equal(R.actorName({user_id:'missing'},[]),'Former or unknown staff');
 const html=fs.readFileSync(new URL('../index.html',`file://${__filename.replace(/\\/g,'/')}`),'utf8');
 for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))if(m[1].trim())new vm.Script(m[1]);
 assert.ok(html.includes('<script src="bripta-reporting.js"></script>'));
-assert.ok(html.includes('<script src="collection-tracking.js"></script>'));
+assert.ok(html.includes('<script src="collection-tracking.js?v=20261204"></script>'));
 // Execute the actual HTML renderer with two loans for one client.
 const context=vm.createContext({BriptaReporting:R,CollectionTracking,window:{_staffMap:{}},canonicalLoanOfficerId:x=>x,hasRole:()=>true,escapeHtml:x=>String(x),fmtMoney:x=>String(x)});
 const fn=html.slice(html.indexOf('function buildDueTodayTable('),html.indexOf('async function loadDueByDate('));

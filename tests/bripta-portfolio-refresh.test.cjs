@@ -153,5 +153,26 @@ officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
   assert.equal(vm.runInContext('visibleRepayments.length',repaymentContext),1);
   assert.equal(vm.runInContext('visibleRepayments[0].id',repaymentContext),'mine',
     'officer payments should be matched by visible loan ID even without an embedded loan relation');
+  const refreshCalls=[];
+  const refreshContext=vm.createContext({
+    currentSection:'dashboard',
+    loadBriptaTables:async(tables,options)=>refreshCalls.push({tables,force:options.force}),
+    renderDashboard:async skipLoad=>refreshCalls.push({section:'dashboard',skipLoad}),
+    renderOfficerPerformance:async skipLoad=>refreshCalls.push({section:'officer_performance',skipLoad}),
+    navigateTo:section=>refreshCalls.push({navigate:section}),
+    toast:message=>refreshCalls.push({toast:message})
+  });
+  vm.runInContext(between('async function refreshBriptaReports(','\nasync function refreshBriptaArrears('),refreshContext);
+  const refreshButton={textContent:'Refresh',disabled:false,isConnected:true};
+  await refreshContext.refreshBriptaReports('dashboard',refreshButton);
+  assert.equal(refreshCalls[0].force,true);
+  assert.deepEqual(refreshCalls[1],{section:'dashboard',skipLoad:true});
+  assert.equal(refreshButton.textContent,'Refresh');
+  refreshCalls.length=0;
+  refreshContext.currentSection='officer_performance';
+  await refreshContext.refreshBriptaReports('officer_performance',refreshButton);
+  assert.ok(refreshCalls[0].tables.includes('loan_applications'));
+  assert.deepEqual(refreshCalls[1],{section:'officer_performance',skipLoad:true});
+  assert.equal(refreshCalls.some(call=>call.navigate),false,'refresh repaints directly without a second table read');
   console.log('PASS: Officer pages use the scoped reader, page by cursor, reject stale identity, and never fall back to the timed-out query.');
 })().catch(error=>{console.error(error);process.exitCode=1});
