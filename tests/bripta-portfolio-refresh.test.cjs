@@ -86,6 +86,10 @@ officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
   const paymentDelta=await cacheContext.fetchBriptaTableOptimized('loan_repayments');
   assert.equal(repaymentDeltaColumn,'created_at','repayments must not trigger a full history reload after one minute');
   assert.equal(paymentDelta.data.length,2);
+  cacheContext.readBriptaCache=async()=>({rows:[{id:'cached-payment'}],savedAt:Date.now(),fullSyncAt:Date.now()});
+  repaymentDeltaColumn=null;
+  await cacheContext.fetchBriptaTableOptimized('loan_repayments',false,true);
+  assert.equal(repaymentDeltaColumn,'created_at','Refresh must query recent payments even within the minimum sync interval');
   await cacheContext.upsertBriptaCachedRows('loan_repayments',[{id:'new',amount:50}]);
   assert.equal(memory.repayments.find(row=>row.id==='new').amount,50);
   assert.equal(written.find(row=>row.id==='new').amount,50,
@@ -156,8 +160,10 @@ officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
   const refreshCalls=[];
   const refreshContext=vm.createContext({
     currentSection:'dashboard',
-    loadBriptaTables:async(tables,options)=>refreshCalls.push({tables,force:options.force}),
+    loadBriptaTables:async(tables,options)=>refreshCalls.push({tables,...options}),
     renderDashboard:async skipLoad=>refreshCalls.push({section:'dashboard',skipLoad}),
+    renderOfficerDashboard:async skipLoad=>refreshCalls.push({section:'officer_dashboard',skipLoad}),
+    refreshBriptaOfficerSchedules:async()=>refreshCalls.push({schedules:'selected officer'}),
     renderOfficerPerformance:async skipLoad=>refreshCalls.push({section:'officer_performance',skipLoad}),
     navigateTo:section=>refreshCalls.push({navigate:section}),
     toast:message=>refreshCalls.push({toast:message})
@@ -165,14 +171,55 @@ officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
   vm.runInContext(between('async function refreshBriptaReports(','\nasync function refreshBriptaArrears('),refreshContext);
   const refreshButton={textContent:'Refresh',disabled:false,isConnected:true};
   await refreshContext.refreshBriptaReports('dashboard',refreshButton);
-  assert.equal(refreshCalls[0].force,true);
+  assert.equal(refreshCalls[0].fresh,true);
+  assert.equal(refreshCalls[0].force,undefined);
+  assert.equal(refreshCalls[0].tables.includes('loan_staff'),false,'dashboard refresh only loads displayed data');
   assert.deepEqual(refreshCalls[1],{section:'dashboard',skipLoad:true});
   assert.equal(refreshButton.textContent,'Refresh');
+  refreshCalls.length=0;
+  refreshContext.cachedData={schedules:[{id:'saved-schedule'}]};
+  refreshContext.loadBriptaTables=async(tables,options)=>{
+    refreshCalls.push({tables,...options});
+    if(tables.includes('loan_schedules'))throw new Error('loan_schedules: HTTP 500');
+  };
+  await refreshContext.refreshBriptaReports('dashboard',refreshButton);
+  assert.equal(refreshCalls[1].tables.includes('loan_schedules'),false);
+  assert.equal(refreshCalls.some(call=>call.section==='dashboard'),true);
+  assert.equal(refreshCalls.some(call=>/saved copies/.test(call.toast||'')),true);
+  refreshContext.loadBriptaTables=async(tables,options)=>refreshCalls.push({tables,...options});
   refreshCalls.length=0;
   refreshContext.currentSection='officer_performance';
   await refreshContext.refreshBriptaReports('officer_performance',refreshButton);
   assert.ok(refreshCalls[0].tables.includes('loan_applications'));
   assert.deepEqual(refreshCalls[1],{section:'officer_performance',skipLoad:true});
   assert.equal(refreshCalls.some(call=>call.navigate),false,'refresh repaints directly without a second table read');
+  refreshCalls.length=0;
+  refreshContext.currentSection='officer_dashboard';
+  await refreshContext.refreshBriptaReports('officer_dashboard',refreshButton);
+  assert.equal(refreshCalls[0].tables.includes('loan_schedules'),false,'officer dashboard does not request all business schedules');
+  assert.deepEqual(refreshCalls[1],{schedules:'selected officer'});
+  assert.deepEqual(refreshCalls[2],{section:'officer_dashboard',skipLoad:true});
+  refreshCalls.length=0;
+  refreshContext.cachedData={schedules:[{id:'saved-schedule'}]};
+  refreshContext.refreshBriptaOfficerSchedules=async()=>{throw new Error('HTTP 500');};
+  await refreshContext.refreshBriptaReports('officer_dashboard',refreshButton);
+  assert.equal(refreshCalls.some(call=>call.section==='officer_dashboard'),true,
+    'a failed schedule request still redraws when saved schedules exist');
+  assert.equal(refreshCalls.some(call=>/saved copies/.test(call.toast||'')),true,
+    'the user must see that schedule figures came from saved data');
+  const scheduleContext=vm.createContext({
+    cachedData:{loans:[{id:'l1',loan_officer_id:'o1'},{id:'l2',loan_officer_id:'o2'}],
+      staff:[{id:'o1'},{id:'o2'}],schedules:[{id:'old',loan_id:'l1'},{id:'other',loan_id:'l2'}]},
+    currentUser:{id:'admin'},selectedBranchId:null,window:{_odSelOfficer:'o1'},
+    reportingOfficerVisible:()=>true,hasRole:role=>role==='admin',canonicalLoanOfficerId:id=>id,
+    isBriptaOfficerOnly:()=>false,BRIPTA_BUSINESS_ID:'biz',
+    sb:()=>({select:()=>({eq:()=>({in:async(_column,ids)=>{
+      assert.deepEqual(Array.from(ids),['l1']);return {data:[{id:'new',loan_id:'l1'}],error:null};
+    }})})}),
+    readBriptaCache:async()=>null,writeBriptaCache:async()=>{}
+  });
+  vm.runInContext(between('async function refreshBriptaOfficerSchedules(','\nasync function refreshBriptaReports('),scheduleContext);
+  await scheduleContext.refreshBriptaOfficerSchedules();
+  assert.deepEqual(Array.from(scheduleContext.cachedData.schedules,row=>row.id),['other','new']);
   console.log('PASS: Officer pages use the scoped reader, page by cursor, reject stale identity, and never fall back to the timed-out query.');
 })().catch(error=>{console.error(error);process.exitCode=1});

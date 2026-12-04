@@ -538,13 +538,13 @@ async function fetchBriptaPortfolioRows(table,configureQuery,since=null){
   }
   return {data:[],error:{message:'Portfolio is too large to load completely. Contact your administrator.'}};
 }
-async function fetchBriptaTableOptimized(table,force=false){
+async function fetchBriptaTableOptimized(table,force=false,fresh=false){
   const branchId=selectedBranchId;
   const cached = await readBriptaCache(table,branchId);
   force=force||(briptaBranchOwnershipRefreshPending&&BRIPTA_BRANCH_OWNERSHIP_TABLES.has(table));
   const fullSyncMs=BRIPTA_BRANCH_OWNERSHIP_TABLES.has(table)?BRIPTA_BRANCH_OWNERSHIP_SYNC_MS:BRIPTA_FULL_SYNC_MS;
   const needsFull = force || !cached || !Array.isArray(cached.rows) || Date.now() - Number(cached.fullSyncAt || 0) >= fullSyncMs;
-  if(!needsFull && cached && Date.now() - Number(cached.savedAt || 0) < BRIPTA_MIN_SYNC_MS){
+  if(!needsFull && !fresh && cached && Date.now() - Number(cached.savedAt || 0) < BRIPTA_MIN_SYNC_MS){
     return {data: cached.rows, error: null, fromCache: true, syncSkipped: true};
   }
   if(needsFull){
@@ -582,14 +582,14 @@ function hydrateBriptaRelations(){
     if(loan) r.loans = loan;
   });
 }
-async function loadBriptaTables(tables,{force=false}={}){
+async function loadBriptaTables(tables,{force=false,fresh=false}={}){
   const uniqueTables = [...new Set(tables)];
   const branchAtStart=selectedBranchId;
   const userAtStart=currentUser?.id;
   // The portfolio RPC authorizes each table independently; repayments need not
   // wait for the client's loan cache. Hydrate relationships after every read ends.
   const firstTables=uniqueTables;
-  const firstResults=await Promise.all(firstTables.map(t=>fetchBriptaTableOptimized(t,force)));
+  const firstResults=await Promise.all(firstTables.map(t=>fetchBriptaTableOptimized(t,force,fresh)));
   if(branchAtStart!==selectedBranchId||userAtStart!==currentUser?.id)
     throw new Error('Branch changed while loading. Please retry this view.');
   firstResults.forEach((res,i)=>{
@@ -605,21 +605,84 @@ async function loadBriptaTables(tables,{force=false}={}){
   hydrateBriptaRelations();
   return cachedData;
 }
+async function refreshBriptaOfficerSchedules(){
+  const officers=(cachedData.staff||[]).filter(reportingOfficerVisible);
+  const isManager=hasRole('admin','branch_manager');
+  const selectedId=isManager
+    ? (officers.some(o=>o.id===window._odSelOfficer)?window._odSelOfficer:officers[0]?.id)
+    : currentUser.id;
+  const loanIds=[...new Set((cachedData.loans||[])
+    .filter(loan=>canonicalLoanOfficerId(loan.loan_officer_id)===selectedId)
+    .map(loan=>loan.id))];
+  if(!loanIds.length)return;
+  const branchId=selectedBranchId;
+  const userId=currentUser.id;
+  const fetched=[];
+  // Keep each request small. Loading every schedule in the business caused
+  // slow refreshes and server errors on the personal officer dashboard.
+  if(isBriptaOfficerOnly()){
+    const {data,error}=await fetchBriptaPortfolioRows('loan_schedules');
+    if(error)throw new Error('loan_schedules: '+(error.message||'Could not load officer schedules'));
+    fetched.push(...(data||[]).filter(row=>loanIds.includes(row.loan_id)));
+  }else{
+    for(let start=0;start<loanIds.length;start+=25){
+      const {data,error}=await sb('loan_schedules').select('*')
+        .eq('business_id',BRIPTA_BUSINESS_ID).in('loan_id',loanIds.slice(start,start+25));
+      if(error)throw new Error('loan_schedules: '+(error.message||'Could not load officer schedules'));
+      fetched.push(...(data||[]));
+    }
+  }
+  if(branchId!==selectedBranchId||userId!==currentUser?.id)
+    throw new Error('Branch changed while refreshing. Please retry.');
+  const cached=await readBriptaCache('loan_schedules',branchId);
+  const oldRows=cached?.rows||cachedData.schedules||[];
+  const changedIds=new Set(loanIds);
+  const merged=[...oldRows.filter(row=>!changedIds.has(row.loan_id)),...fetched];
+  await writeBriptaCache('loan_schedules',merged,cached?.fullSyncAt||Date.now(),branchId);
+  cachedData.schedules=branchId?merged.filter(row=>row.branch_id===branchId):merged;
+}
 async function refreshBriptaReports(section,button){
   const originalLabel=button?.textContent;
   if(button){button.disabled=true;button.textContent='Refreshing...';}
   try{
+    if(section==='officer_dashboard'){
+      await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_staff'],{fresh:true});
+      let scheduleWarning='';
+      try{await refreshBriptaOfficerSchedules();}
+      catch(error){
+        if(!(cachedData.schedules||[]).length)throw error;
+        scheduleWarning=error.message||'Schedule service unavailable';
+      }
+      if(currentSection!==section)return;
+      await renderOfficerDashboard(true);
+      toast(scheduleWarning
+        ? `Officer records refreshed, but schedules are saved copies: ${scheduleWarning}`
+        : 'Latest officer records loaded',scheduleWarning?'warning':'success');
+      return;
+    }
     const tables=section==='repayments'
       ? ['loan_clients','loans','loan_repayments']
+      : section==='dashboard'
+        ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_applications']
       : section==='officer_dashboard'||section==='officer_performance'
         ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications']
         : ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications'];
-    await loadBriptaTables(tables,{force:true});
+    // Reconcile only rows changed since the last sync. A full history reload
+    // makes this button take minutes on large repayment ledgers.
+    let scheduleWarning='';
+    try{await loadBriptaTables(tables,{fresh:true});}
+    catch(error){
+      if(!/^loan_schedules:/.test(error.message||'')||!(cachedData.schedules||[]).length)throw error;
+      scheduleWarning=error.message;
+      await loadBriptaTables(tables.filter(table=>table!=='loan_schedules'),{fresh:true});
+    }
     if(currentSection!==section)return;
     if(section==='dashboard')await renderDashboard(true);
     else if(section==='officer_performance')await renderOfficerPerformance(true);
     else navigateTo(section);
-    toast('Latest records loaded','success');
+    toast(scheduleWarning
+      ? `Other records refreshed, but schedules are saved copies: ${scheduleWarning}`
+      : 'Latest records loaded',scheduleWarning?'warning':'success');
   }catch(e){toast('Could not refresh: '+e.message,'error');}
   finally{if(button?.isConnected){button.disabled=false;button.textContent=originalLabel;}}
 }
@@ -5728,14 +5791,14 @@ async function genIncomeReport(){downloadReport('income')}
 
 // ═══ OFFICER PERSONAL DASHBOARD ═══
 // Each officer sees their own KPIs. Admins can pick which officer to view.
-async function renderOfficerDashboard(){
+async function renderOfficerDashboard(skipLoad=false){
   const main=$('#mainContent');
   main.innerHTML='<div class="loading-overlay"><div class="spinner"></div></div>';
   try{
     const todayStr=today();
     const nowM=localISODate().slice(0,7);
 
-    await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_schedules','loan_staff']);
+    if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_schedules','loan_staff']);
 
     // Admins can view any loan officer; officers always see themselves.
     const isAdmin=hasRole('admin','branch_manager');
@@ -5820,7 +5883,7 @@ async function renderOfficerDashboard(){
     const rateColor=(r)=>r>=80?'var(--accent-green)':r>=50?'var(--accent-yellow)':'var(--accent-red)';
 
     main.innerHTML=`
-      <div class="page-header"><h1>📊 Officer Dashboard</h1><button class="btn btn-outline btn-sm" onclick="refreshBriptaReports('officer_dashboard')">Refresh</button></div>
+      <div class="page-header"><h1>📊 Officer Dashboard</h1><button class="btn btn-outline btn-sm" onclick="refreshBriptaReports('officer_dashboard',this)">Refresh</button></div>
       ${officerSel}
       <div class="card" style="margin-bottom:14px;background:rgba(37,99,235,0.07);border-color:rgba(37,99,235,0.25);padding:10px 14px">
         <span style="font-size:13px;font-weight:700">${selOfficer.name}</span>
