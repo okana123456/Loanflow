@@ -781,7 +781,7 @@ function getDateFilterHtml(section) {
             <input type="date" class="input" style="padding:8px 12px; font-size:13px" id="${section}Start" value="${f.start||''}">
             <span style="font-size:13px; color:var(--text-secondary)">to</span>
             <input type="date" class="input" style="padding:8px 12px; font-size:13px" id="${section}End" value="${f.end||''}">
-            <button class="btn btn-primary btn-sm" onclick="applyCustomDate('${section}')">Apply</button>
+            <button class="btn btn-primary btn-sm" id="${section}Apply" onclick="applyCustomDate('${section}')">Apply</button>
         </div>
     </div>`;
 }
@@ -806,17 +806,23 @@ function updateDateFilter(section, type) {
     }
 }
 
-function applyCustomDate(section) {
+async function applyCustomDate(section) {
     const start=document.getElementById(section+'Start').value;
     const end=document.getElementById(section+'End').value;
-    if(section==='expenses' && (!start || !end || start>end)) return toast('Choose a valid expense date range','warning');
+    if(!start || !end || start>end) return toast('Choose a valid date range','warning');
     appFilters[section].start = start;
     appFilters[section].end = end;
-    if(section==='dashboard') renderDashboard();
-    if(section==='accounting') renderAccountingLegacy();
-    if(section==='repayments') renderRepayments(1);
-    if(section==='expenses') renderExpenses(1);
-    if(section==='sms') renderSmsCenter(1);
+    const button=document.getElementById(section+'Apply');
+    if(button){button.disabled=true;button.textContent='Applying...';}
+    try{
+        if(section==='dashboard') await renderDashboard();
+        if(section==='accounting') await renderAccountingLegacy();
+        if(section==='repayments') await renderRepayments(1);
+        if(section==='expenses') await renderExpenses(1);
+        if(section==='sms') await renderSmsCenter(1);
+    }finally{
+        if(button?.isConnected){button.disabled=false;button.textContent='Apply';}
+    }
 }
 
 function expenseDateBounds(filter){
@@ -7211,6 +7217,7 @@ function briptaAccountingRevenueOwner(officerId,recordBranchId,staff){
 async function renderAccountingLegacy() {
   const main=$('#mainContent');
   if(!currentUser?.business_id) return;
+  const requestVersion=globalThis.briptaAccountingRenderVersion=(globalThis.briptaAccountingRenderVersion||0)+1;
   // Ensure filter is initialized
   if(!appFilters.accounting) appFilters.accounting = { type: 'this_month', start: '', end: '' };
   try{
@@ -7257,6 +7264,7 @@ async function renderAccountingLegacy() {
       }),
       readAccountingPenalties(qStart,qEnd)
     ]);
+    if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
     const failed=[loanResult,repResult,clientResult,staffResult].find(result=>result.error);
     if(failed) throw failed.error;
 
@@ -7414,6 +7422,7 @@ async function renderAccountingLegacy() {
       offHtml+=`<p style="font-size:12px;color:var(--text-secondary);margin-top:12px">${selectedBranchId?'Historical or unassigned revenue in this branch':'Historical or unassigned revenue'}: ${fmtMoney(historicalOther)}. Included in the totals above.</p>`;
     }
 
+    if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
     main.innerHTML=`
       <div class="page-header" style="align-items:flex-start; flex-direction:column; margin-bottom:12px">
         <h1 style="margin-bottom:12px">Accounting & Revenue</h1>
@@ -7451,8 +7460,9 @@ async function renderAccountingLegacy() {
       </div>
     `;
   } catch(e) { 
+    if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
     console.error('Accounting error:', e);
-    main.innerHTML=`<div class="card" style="border-color:var(--accent-red)"><h3 style="color:var(--accent-red)">Accounting Error</h3><p style="font-size:13px;color:var(--text-secondary)">${e.message}</p></div>`;
+    main.innerHTML=`<div class="page-header"><h1>Accounting & Revenue</h1>${getDateFilterHtml('accounting')}</div><div class="card" style="border-color:var(--accent-red)"><h3 style="color:var(--accent-red)">Accounting Error</h3><p style="font-size:13px;color:var(--text-secondary)">${escapeHtml(e.message||'Could not load the selected period')}</p></div>`;
     toast(e.message,'error'); 
   }
 }
