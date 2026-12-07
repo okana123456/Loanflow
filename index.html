@@ -7256,30 +7256,40 @@ async function renderAccountingLegacy() {
     const qFetchStart=shiftISODate(qStart,-1);
     const qEndFull = shiftISODate(qEnd,1) + 'T23:59:59+00:00';
 
-    // All Time already loads the loans for the entire business. Re-embedding a
-    // loan for every repayment makes that request much larger as history grows.
+    // All Time aggregates repayments on the server. Loading every repayment
+    // through the browser now exceeds Bripta's database statement timeout.
     const allTime=f.type==='all';
     const repaymentColumns='id,loan_id,branch_id,amount,loan_portion,interest_portion,penalty_portion,payment_method,payment_date,created_at';
+    const statementTask=allTime?supabaseClient.rpc('bripta_financial_statements',{
+      p_start:qStart,p_end:todayISO,p_branch:selectedBranchId||null
+    }):null;
+    const penaltyTask=allTime?readAccountingPenalties(qStart,qEnd):null;
+    const optionalAccountingTask=allTime?Promise.allSettled([statementTask,penaltyTask]):null;
     const [loanResult,repResult,clientResult,staffResult,statementResult,chargedPenaltyResult] = await Promise.all([
       fetchPagedBusinessRows('loans', q=>(allTime?q:q.gte('disbursement_date',qFetchStart).lte('disbursement_date',qEnd)).order('id'),
         'id,client_id,loan_officer_id,branch_id,processing_fee,disbursed_amount,principal_amount,total_interest,total_payable,disbursement_date,status'),
-      fetchPagedBusinessRows('loan_repayments', q=>q.gte('payment_date',qFetchStart).lte('payment_date',qEndFull).order('id'),
-        allTime?repaymentColumns:`${repaymentColumns},loans(id,client_id,loan_officer_id,branch_id,total_interest,total_payable,status)`),
+      allTime
+        ? supabaseClient.rpc('bripta_accounting_repayment_summary',{
+            p_start:qStart,p_end:todayISO,p_branch:selectedBranchId||null
+          })
+        : fetchPagedBusinessRows('loan_repayments', q=>q.gte('payment_date',qFetchStart).lte('payment_date',qEndFull).order('id'),
+            `${repaymentColumns},loans(id,client_id,loan_officer_id,branch_id,total_interest,total_payable,status)`),
       fetchPagedBusinessRows('loan_clients', q=>q.gte('created_at',`${qFetchStart}T00:00:00+00:00`).lte('created_at',qEndFull).order('id'),
         'id,loan_officer_id,branch_id,notes,created_at'),
       fetchPagedBusinessRows('loan_staff', q=>q.order('name'), 'id,name,role,is_active,branch_id'),
-      supabaseClient.rpc('bripta_financial_statements',{
+      allTime?{error:{message:'Balance sheet loading'}}:supabaseClient.rpc('bripta_financial_statements',{
         p_start:qStart,p_end:qEnd==='2099-12-31'?todayISO:qEnd,p_branch:selectedBranchId||null
       }),
-      readAccountingPenalties(qStart,qEnd)
+      allTime?{data:[],error:null}:readAccountingPenalties(qStart,qEnd)
     ]);
     if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
-    const failed=[loanResult,repResult,clientResult,staffResult].find(result=>result.error);
-    if(failed) throw failed.error;
+    const failed=[['loans',loanResult],['repayments',repResult],['clients',clientResult],['staff',staffResult]]
+      .find(([,result])=>result.error);
+    if(failed) throw new Error(`Could not load ${failed[0]}: ${failed[1].error.message}`);
 
     const allLoans = (loanResult.data||[])
       .sort((a,b)=>String(b.disbursement_date||'').localeCompare(String(a.disbursement_date||'')));
-    const allReps = (repResult.data||[])
+    const allReps = (allTime?[]:(repResult.data||[]))
       .sort((a,b)=>String(b.payment_date||'').localeCompare(String(a.payment_date||'')));
     const allClients = (clientResult.data||[])
       .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
@@ -7297,7 +7307,7 @@ async function renderAccountingLegacy() {
     // JS-side filterByDate runs as a safety net for any edge-case drift
     // but the server has already done the heavy lifting above.
     const filteredLoans = filterByDate(allLoans.filter(l=>l.disbursement_date), 'disbursement_date', f);
-    const filteredReps = filterByDate(allReps, repaymentBusinessDate, f);
+    const filteredReps = allTime?(repResult.data?.rows||[]):filterByDate(allReps, repaymentBusinessDate, f);
     const filteredClients = filterByDate(allClients.filter(c=>c.created_at), 'created_at', f);
     // Principal disbursed
     const principalDisbursed = filteredLoans.reduce((s,l)=>s+Number(l.disbursed_amount||l.principal_amount||0),0);
@@ -7327,21 +7337,23 @@ async function renderAccountingLegacy() {
         return Number((core * (ti / tp)).toFixed(2));
       }catch(e){ return 0; }
     };
-    const interestCollected  = filteredReps.reduce((s,r) => s + calcInterestPortionAcct(r), 0);
+    const interestCollected  = filteredReps.reduce((s,r) => s + (allTime?Number(r.interest_collected||0):calcInterestPortionAcct(r)), 0);
     // Principal KPI: cash collected minus interest and penalty portions
     const principalRecovered = filteredReps.reduce((s,r) => {
+      if(allTime)return s+Number(r.principal_recovered||0);
       const pen = Number(r.penalty_portion||0);
       const intAmt = calcInterestPortionAcct(r);
       return s + Math.max(0, Number(r.loan_portion??r.amount??0) - intAmt - pen);
     }, 0);
     // Penalties KPI: cash basis — sum what was actually collected at payment time,
     // NOT when the system charged them (which was the old broken behaviour).
-    const penaltiesCollected = filteredReps.reduce((s,r)=>s+Number(r.penalty_portion||0),0);
+    const penaltiesCollected = filteredReps.reduce((s,r)=>s+Number(allTime?r.penalties_collected:r.penalty_portion||0),0);
 
     // Net revenue = all income streams that are NOT principal return
     const totalRevenue = processingFees + interestCollected + penaltiesCollected + registrationFees;
     const statements=statementResult.error?{error:statementResult.error}:(statementResult.data||{error:{message:'No financial statement returned'}});
-    const approvedExpenses=statements?.error?null:Number(statements?.approved_expenses||0);
+    const approvedExpenses=allTime?Number(repResult.data?.approved_expenses||0)
+      :(statements?.error?null:Number(statements?.approved_expenses||0));
     const netProfit=approvedExpenses===null?null:totalRevenue-approvedExpenses;
 
     // Officer Revenue Breakdown — use the client's explicit portfolio owner
@@ -7397,10 +7409,11 @@ async function renderAccountingLegacy() {
     });
 
     filteredReps.forEach(r => {
-      const loan = loanMap[r.loan_id];
-      const offId = briptaAccountingRevenueOwner(loan?.loan_officer_id,loan?.branch_id||r.branch_id,staffData);
+      const loan = allTime?null:loanMap[r.loan_id];
+      const offId = briptaAccountingRevenueOwner(allTime?r.loan_officer_id:loan?.loan_officer_id,
+        allTime?r.branch_id:(loan?.branch_id||r.branch_id),staffData);
       ensureAccountingOfficer(offId);
-      const intAmt = calcInterestPortionAcct(r);
+      const intAmt = allTime?Number(r.interest_collected||0):calcInterestPortionAcct(r);
       officerStats[offId].interest += intAmt;
       officerStats[offId].total += intAmt;
     });
@@ -7447,8 +7460,8 @@ async function renderAccountingLegacy() {
         <div class="kpi-card"><div class="kpi-label">Interest Collected</div><div class="kpi-value">${fmtMoney(interestCollected)}</div></div>
         <div class="kpi-card"><div class="kpi-label">Penalties Collected</div><div class="kpi-value">${fmtMoney(penaltiesCollected)}</div></div>
       </div>
-      ${briptaStatementHtml(statements||{error:{message:'No financial statement returned'}},{total:totalRevenue,registration:registrationFees,processing:processingFees,interest:interestCollected,penalties:penaltiesCollected})}
-      ${accountingPenaltyHtml(chargedPenaltyResult)}
+      <div id="accountingStatementPanel">${allTime?'<div class="card" role="status">Loading full-history balance sheet…</div>':briptaStatementHtml(statements||{error:{message:'No financial statement returned'}},{total:totalRevenue,registration:registrationFees,processing:processingFees,interest:interestCollected,penalties:penaltiesCollected,approvedExpenses})}</div>
+      <div id="accountingPenaltyPanel">${allTime?'<div class="card" role="status">Loading penalty records…</div>':accountingPenaltyHtml(chargedPenaltyResult)}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px">
         <div class="card">
             <h3 style="font-size:16px;margin-bottom:16px;color:var(--accent-purple)">Officer Performance (Revenue)</h3>
@@ -7468,6 +7481,21 @@ async function renderAccountingLegacy() {
         </div>
       </div>
     `;
+    if(allTime){
+      const [statementSettled,penaltySettled]=await optionalAccountingTask;
+      if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
+      const fullStatement=statementSettled.status==='fulfilled'?statementSettled.value
+        :{error:statementSettled.reason};
+      const fullPenalty=penaltySettled.status==='fulfilled'?penaltySettled.value
+        :{error:penaltySettled.reason};
+      const statementPanel=document.getElementById('accountingStatementPanel');
+      if(statementPanel)statementPanel.innerHTML=briptaStatementHtml(
+        fullStatement.error?{error:fullStatement.error}:(fullStatement.data||{error:{message:'No financial statement returned'}}),
+        {total:totalRevenue,registration:registrationFees,processing:processingFees,
+          interest:interestCollected,penalties:penaltiesCollected,approvedExpenses});
+      const penaltyPanel=document.getElementById('accountingPenaltyPanel');
+      if(penaltyPanel)penaltyPanel.innerHTML=accountingPenaltyHtml(fullPenalty);
+    }
   } catch(e) { 
     if(requestVersion!==globalThis.briptaAccountingRenderVersion)return;
     console.error('Accounting error:', e);

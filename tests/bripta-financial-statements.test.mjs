@@ -79,13 +79,21 @@ try{
   console.log('PASS: cumulative as-of balances, approved/paid expenses once, date boundaries, category totals, role/branch/business isolation and idempotent read-only SQL.');
 
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  const main={innerHTML:''},errors=[];
+  const main={innerHTML:''},errors=[],elements=new Map();
   const context=vm.createContext({Intl,Date,console,currentUser:{business_id:biz},selectedBranchId:id(1),
     appFilters:{accounting:{type:'custom',start:'2026-10-01',end:'2026-10-02'}},$:()=>main,
+    document:{getElementById:key=>{
+      if(!elements.has(key))elements.set(key,{innerHTML:''});
+      return elements.get(key);
+    }},
     escapeHtml:x=>String(x),fmtMoney:x=>'KES '+Number(x).toFixed(2),getDateFilterHtml:()=>'',REGISTRATION_FEE:5,
     repaymentBusinessDate:r=>r.payment_date,canonicalLoanOfficerId:x=>x,parseRegFeeFromNotes:()=>({amount:5}),toast:x=>errors.push(x),
     supabaseClient:{rpc:async(name,args)=>{assert.equal(args.p_branch,id(1));
       if(name==='bripta_accounting_penalties')return {data:{rows:charged,next_after:null}};
+      if(name==='bripta_accounting_repayment_summary')return {data:{rows:[{
+        loan_officer_id:'officer',branch_id:id(1),interest_collected:20,
+        penalties_collected:3,principal_recovered:27,repayment_count:1
+      }],repayment_count:1,approved_expenses:30}};
       assert.equal(name,'bripta_financial_statements');return {data:r};}},
     fetchPagedBusinessRows:async table=>({data:table==='loans'?[{id:'loan',client_id:'client',loan_officer_id:'officer',processing_fee:10,disbursed_amount:100,disbursement_date:'2026-10-01',status:'active'}]:
       table==='loan_repayments'?[{loan_id:'loan',amount:50,loan_portion:50,interest_portion:20,penalty_portion:3,payment_date:'2026-10-02'}]:
@@ -112,7 +120,8 @@ try{
   context.appFilters.accounting.type='all';
   await context.renderAccountingLegacy();
   assert.ok(main.innerHTML.includes('KES 38.00'),'All Time renders historical income');
-  assert.ok(!allTimeColumns.loan_repayments.includes('loans('),'All Time uses the already loaded loans instead of embedding every repayment');
+  assert.ok(elements.get('accountingStatementPanel').innerHTML.includes('Balance Sheet'));
+  assert.equal(allTimeColumns.loan_repayments,undefined,'All Time does not request every repayment through PostgREST');
   const waivedHtml=context.accountingPenaltyHtml({data:[...charged,{penalty_amount:50,is_waived:true,charged_on:'2026-10-09'}]});
   assert.ok(waivedHtml.includes('KES 525.00'));assert.ok(waivedHtml.includes('KES 50.00'));assert.ok(!waivedHtml.includes('KES 575.00'),'waived charges excluded from applied total');
   const many=Array.from({length:25},(_,n)=>({id:String(n).padStart(2,'0'),charged_on:'2026-10-10',client_name:'Client '+n,penalty_amount:10,is_waived:n>=20}));
@@ -120,11 +129,29 @@ try{
   assert.equal((compact.match(/<tr>/g)||[]).length,11,'only ten records plus heading rendered');
   assert.ok(compact.includes('KES 200.00'));assert.ok(compact.includes('KES 50.00'),'totals cover all pages');
   assert.ok(!compact.includes('<details open>'),'long list initially collapsed');
-  const panel={innerHTML:''};context.document={getElementById:()=>panel};context.showAccountingPenaltyPage(3);
+  const panel={innerHTML:''};elements.set('accountingPenaltyPage',panel);context.showAccountingPenaltyPage(3);
   assert.equal((panel.innerHTML.match(/<tr>/g)||[]).length,6,'last page has remaining five records');
   assert.ok(panel.innerHTML.includes('21–25 of 25 records'));assert.ok(panel.innerHTML.includes('Client 24'));
   context.accountingPenaltyHtml({data:charged});assert.ok(context.accountingPenaltyPageHtml(9).includes('Page 1 of 1'),'new period/branch report resets and clamps pages');
+  context.appFilters.accounting.type='custom';
   r={...r,approved_expenses:50};await context.renderAccountingLegacy();assert.ok(main.innerHTML.includes('Net loss'));assert.ok(main.innerHTML.includes('KES -12.00'));
+  context.appFilters.accounting.type='all';
+  const workingRpc=context.supabaseClient.rpc;
+  let finishStatement;
+  context.supabaseClient.rpc=(name,args)=>name==='bripta_financial_statements'
+    ?new Promise(resolve=>{finishStatement=resolve;}):workingRpc(name,args);
+  const pendingAllTime=context.renderAccountingLegacy();
+  for(let n=0;n<8;n++)await Promise.resolve();
+  assert.ok(main.innerHTML.includes('KES 38.00'),'income is visible before the balance sheet finishes');
+  assert.ok(main.innerHTML.includes('Loading full-history balance sheet'));
+  finishStatement({data:r});
+  await pendingAllTime;
+  context.supabaseClient.rpc=async(name,args)=>name==='bripta_financial_statements'
+    ?{error:{message:'Statement timeout'}}:workingRpc(name,args);
+  await context.renderAccountingLegacy();
+  assert.ok(elements.get('accountingStatementPanel').innerHTML.includes('Net profit / loss: KES 8.00'),'All Time keeps expense and profit figures if the balance sheet times out');
+  assert.ok(elements.get('accountingStatementPanel').innerHTML.includes('The balance sheet could not load'));
+  context.appFilters.accounting.type='custom';
   context.supabaseClient.rpc=async()=>({error:{message:'Statement unavailable'}});
   await context.renderAccountingLegacy();assert.ok(main.innerHTML.includes('Unavailable'));assert.ok(main.innerHTML.includes('KES 38.00'),'statement failure preserves income report');
   assert.ok(!main.innerHTML.includes('KES 0.00</div></div>'),'missing expense data is not falsely reported as zero');

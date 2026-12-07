@@ -60,7 +60,16 @@ function briptaBalanceSheet(accounts){
   return {groups,assets,liabilities,capital,retained,equity:capital+retained,difference:assets-liabilities-capital-retained};
 }
 function briptaStatementHtml(report,income){
-  if(report.error)return `<div class="card"><h3>Profit &amp; Loss / Balance Sheet</h3><p>Could not load financial statements: ${escapeHtml(report.error.message)}. Reload after installing the financial statements SQL.</p></div>`;
+  if(report.error){
+    if(income.approvedExpenses!==null && income.approvedExpenses!==undefined){
+      const expense=Number(income.approvedExpenses);
+      return `<div class="card" style="margin-top:20px"><h3>Profit &amp; Loss</h3>
+        <p>Registration: ${fmtMoney(income.registration)} · Processing: ${fmtMoney(income.processing)} · Interest: ${fmtMoney(income.interest)} · Penalties: ${fmtMoney(income.penalties)}</p>
+        <p><strong>Total income: ${fmtMoney(income.total)}</strong> · Approved expenses: ${fmtMoney(expense)} · <strong>Net profit / loss: ${fmtMoney(income.total-expense)}</strong></p>
+        <p style="font-size:12px;color:var(--text-secondary)">The balance sheet could not load: ${escapeHtml(report.error.message)}.</p></div>`;
+    }
+    return `<div class="card"><h3>Profit &amp; Loss / Balance Sheet</h3><p>Could not load financial statements: ${escapeHtml(report.error.message)}. Reload after installing the financial statements SQL.</p></div>`;
+  }
   const expenses=Number(report.approved_expenses||0),net=income.total-expenses;
   const line=(label,value,bold=false)=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;${bold?'font-weight:700;border-top:1px solid var(--border)':''}"><span>${escapeHtml(label)}</span><strong style="white-space:nowrap">${fmtMoney(value)}</strong></div>`;
   const sheet=briptaBalanceSheet(report.accounts);
