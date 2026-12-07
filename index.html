@@ -6689,7 +6689,7 @@ function downloadOfficerPerformanceReport(){
   const totalSplit=BriptaReporting.performanceArrears(rows.flatMap(r=>r.oActive));
   data.push({
     'Officer':           'TOTALS',
-    'Branch':            '',
+    'Branch':            selectedBranchId?branchName(selectedBranchId):'All Branches',
     'Active Clients':    totals.clients,
     'ACC Arrears (Clients, excl. NPL)': totalSplit.regularClients,
     'BQ %':              Number(totalSplit.bq.toFixed(2)),
@@ -6783,7 +6783,7 @@ async function renderOfficerPerformance(skipLoad=false){
           <button class="btn btn-primary btn-sm" onclick="downloadOfficerPerformanceReport()">⬇ Download Report</button>
         </div>
       </div>
-      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:6px">Period: <strong>${nowM}</strong> (current month) | ${viewSelf?'Your performance':'All officers'}</p>
+      <p style="font-size:13px;color:var(--text-secondary);margin-bottom:6px">Period: <strong>${nowM}</strong> (current month) | Branch: <strong>${escapeHtml(selectedBranchId?branchName(selectedBranchId):'All Branches')}</strong> | ${viewSelf?'Your performance':'All officers'}</p>
       <p style="font-size:12px;color:var(--text-secondary);margin-bottom:16px">NPL means 180 or more days overdue. Regular arrears exclude NPL; Total Arrears and PAR include both.</p>
 
       <div class="table-wrap" style="margin-bottom:24px">
