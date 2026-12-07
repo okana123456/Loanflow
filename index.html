@@ -6677,6 +6677,7 @@ function downloadOfficerPerformanceReport(){
       'Arrears (KES, excl. NPL)': Number(totalArrAmt.toFixed(2)),
       'NPL Accounts (180+ Days)': split.nplLoans.length,
       'NPL Arrears (KES)': Number(split.nplArrears.toFixed(2)),
+      'Total Arrears (KES, incl. NPL)': Number((totalArrAmt+split.nplArrears).toFixed(2)),
       'PAR % (incl. NPL)': Number(par.toFixed(2)),
       'Collections Month (KES)': Number(collected.toFixed(2)),
       'Disbursed Month (KES)':   Number(disbMonth.toFixed(2))
@@ -6696,6 +6697,7 @@ function downloadOfficerPerformanceReport(){
     'Arrears (KES, excl. NPL)': Number(totalSplit.regularArrears.toFixed(2)),
     'NPL Accounts (180+ Days)': totalSplit.nplLoans.length,
     'NPL Arrears (KES)': Number(totalSplit.nplArrears.toFixed(2)),
+    'Total Arrears (KES, incl. NPL)': Number((totalSplit.regularArrears+totalSplit.nplArrears).toFixed(2)),
     'PAR % (incl. NPL)': Number(totals.par.toFixed(2)),
     'Collections Month (KES)': Number(rows.reduce((s,r)=>s+r.collected,0).toFixed(2)),
     'Disbursed Month (KES)':   Number(rows.reduce((s,r)=>s+r.oLoansMonth.reduce((x,l)=>x+Number(l.principal_amount||0),0),0).toFixed(2))
@@ -6706,7 +6708,7 @@ function downloadOfficerPerformanceReport(){
   // Column widths
   ws['!cols'] = [
     {wch:22},{wch:16},{wch:14},{wch:28},{wch:8},
-    {wch:14},{wch:26},{wch:24},{wch:20},{wch:18},{wch:24},{wch:24}
+    {wch:14},{wch:26},{wch:24},{wch:20},{wch:28},{wch:18},{wch:24},{wch:24}
   ];
 
   // Header row styling hint (works in Excel)
@@ -6782,13 +6784,13 @@ async function renderOfficerPerformance(skipLoad=false){
         </div>
       </div>
       <p style="font-size:13px;color:var(--text-secondary);margin-bottom:6px">Period: <strong>${nowM}</strong> (current month) | ${viewSelf?'Your performance':'All officers'}</p>
-      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:16px">NPL means 180 or more days overdue. NPL accounts and their arrears are shown separately; PAR still includes all arrears.</p>
+      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:16px">NPL means 180 or more days overdue. Regular arrears exclude NPL; Total Arrears and PAR include both.</p>
 
       <div class="table-wrap" style="margin-bottom:24px">
         <table>
           <thead><tr>
             <th>Officer</th><th>Branch</th><th>Active Clients</th><th>ACC Arrears (excl. NPL)</th>
-            <th>BQ %</th><th>OLB (KES)</th><th>Arrears (excl. NPL)</th><th>NPL Accounts</th><th>NPL Arrears (KES)</th><th>PAR % (incl. NPL)</th>
+            <th>BQ %</th><th>OLB (KES)</th><th>Regular Arrears (KES)</th><th>NPL Accounts</th><th>NPL Arrears (KES)</th><th>Total Arrears (KES)</th><th>PAR % (incl. NPL)</th>
             <th>Collections (Month)</th><th>Disbursed (Month)</th>
           </tr></thead>
           <tbody>
@@ -6812,11 +6814,12 @@ async function renderOfficerPerformance(skipLoad=false){
                 '<td style="color:var(--accent-red)">'+fmtMoney(totalArrAmt)+'</td>' +
                 '<td><span class="badge badge-red">'+split.nplLoans.length+'</span></td>' +
                 '<td style="color:var(--accent-red)">'+fmtMoney(split.nplArrears)+'</td>' +
+                '<td><strong style="color:var(--accent-red)">'+fmtMoney(totalArrAmt+split.nplArrears)+'</strong></td>' +
                 '<td><strong style="color:'+parColor+'">'+par.toFixed(1)+'%</strong></td>' +
                 '<td><strong style="color:var(--accent-green)">'+fmtMoney(collected)+'</strong></td>' +
                 '<td>'+fmtMoney(disbMonth)+'</td>' +
               '</tr>';
-            }).join('')||'<tr><td colspan="12" style="text-align:center;color:var(--text-secondary)">No officer data found</td></tr>'}
+            }).join('')||'<tr><td colspan="13" style="text-align:center;color:var(--text-secondary)">No officer data found</td></tr>'}
           </tbody>
           <tfoot>
             <tr style="font-weight:700;background:rgba(255,255,255,0.04)">
@@ -6829,6 +6832,7 @@ async function renderOfficerPerformance(skipLoad=false){
               <td><strong style="color:var(--accent-red)">${fmtMoney(performanceSplit.regularArrears)}</strong></td>
               <td><strong>${performanceSplit.nplLoans.length}</strong></td>
               <td><strong style="color:var(--accent-red)">${fmtMoney(performanceSplit.nplArrears)}</strong></td>
+              <td><strong style="color:var(--accent-red)">${fmtMoney(performanceSplit.regularArrears+performanceSplit.nplArrears)}</strong></td>
               <td><strong>${performanceTotals.par.toFixed(1)}%</strong></td>
               <td><strong style="color:var(--accent-green)">${fmtMoney(rows.reduce((s,r)=>s+r.collected,0))}</strong></td>
               <td><strong>${fmtMoney(rows.reduce((s,r)=>s+r.oLoansMonth.reduce((x,l)=>x+Number(l.principal_amount||0),0),0))}</strong></td>
