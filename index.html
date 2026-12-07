@@ -7224,6 +7224,7 @@ async function renderAccountingLegacy() {
   const requestVersion=globalThis.briptaAccountingRenderVersion=(globalThis.briptaAccountingRenderVersion||0)+1;
   // Ensure filter is initialized
   if(!appFilters.accounting) appFilters.accounting = { type: 'this_month', start: '', end: '' };
+  main.innerHTML=`<div class="page-header"><h1>Accounting & Revenue</h1>${getDateFilterHtml('accounting')}</div><div class="card" role="status" aria-live="polite">Loading ${appFilters.accounting.type==='all'?'all-time':'selected-period'} accounting records…</div>`;
   try{
     const biz = currentUser.business_id;
 
@@ -7255,12 +7256,16 @@ async function renderAccountingLegacy() {
     const qFetchStart=shiftISODate(qStart,-1);
     const qEndFull = shiftISODate(qEnd,1) + 'T23:59:59+00:00';
 
+    // All Time already loads the loans for the entire business. Re-embedding a
+    // loan for every repayment makes that request much larger as history grows.
+    const allTime=f.type==='all';
+    const repaymentColumns='id,loan_id,branch_id,amount,loan_portion,interest_portion,penalty_portion,payment_method,payment_date,created_at';
     const [loanResult,repResult,clientResult,staffResult,statementResult,chargedPenaltyResult] = await Promise.all([
-      fetchPagedBusinessRows('loans', q=>q.gte('disbursement_date',qFetchStart).lte('disbursement_date',qEnd),
+      fetchPagedBusinessRows('loans', q=>(allTime?q:q.gte('disbursement_date',qFetchStart).lte('disbursement_date',qEnd)).order('id'),
         'id,client_id,loan_officer_id,branch_id,processing_fee,disbursed_amount,principal_amount,total_interest,total_payable,disbursement_date,status'),
-      fetchPagedBusinessRows('loan_repayments', q=>q.gte('payment_date',qFetchStart).lte('payment_date',qEndFull),
-        'id,loan_id,branch_id,amount,loan_portion,interest_portion,penalty_portion,payment_method,payment_date,created_at,loans(id,client_id,loan_officer_id,branch_id,total_interest,total_payable,status)'),
-      fetchPagedBusinessRows('loan_clients', q=>q.gte('created_at',`${qFetchStart}T00:00:00+00:00`).lte('created_at',qEndFull),
+      fetchPagedBusinessRows('loan_repayments', q=>q.gte('payment_date',qFetchStart).lte('payment_date',qEndFull).order('id'),
+        allTime?repaymentColumns:`${repaymentColumns},loans(id,client_id,loan_officer_id,branch_id,total_interest,total_payable,status)`),
+      fetchPagedBusinessRows('loan_clients', q=>q.gte('created_at',`${qFetchStart}T00:00:00+00:00`).lte('created_at',qEndFull).order('id'),
         'id,loan_officer_id,branch_id,notes,created_at'),
       fetchPagedBusinessRows('loan_staff', q=>q.order('name'), 'id,name,role,is_active,branch_id'),
       supabaseClient.rpc('bripta_financial_statements',{

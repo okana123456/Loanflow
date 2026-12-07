@@ -93,6 +93,7 @@ try{
   const fragment=(a,b)=>{const start=html.indexOf(a);return html.slice(start,html.indexOf(b,start+a.length));};
   vm.runInContext(fragment('function kenyaDateISO(','const $$ ='),context);
   vm.runInContext(readFileSync(new URL('../bripta-financial-statements.js',import.meta.url),'utf8'),context);
+  vm.runInContext(fragment('function currentAccountingPortfolioOfficers(','async function renderAccountingLegacy()'),context);
   const sheet=context.briptaBalanceSheet(r.accounts);
   assert.equal(sheet.assets,1070);assert.equal(sheet.retained,70);assert.equal(sheet.equity,1070);assert.equal(sheet.difference,0);
   vm.runInContext(fragment('async function renderAccountingLegacy()','// ═══ MULTI-BRANCH'),context);
@@ -102,6 +103,16 @@ try{
   assert.ok(main.innerHTML.includes('Balance Sheet'));assert.ok(main.innerHTML.includes('1 loan disbursements'),'missing history explicitly shown');
   assert.ok(main.innerHTML.includes('Rollover Penalties Charged'));assert.ok(main.innerHTML.includes('KES 525.00'));assert.ok(main.innerHTML.includes('2026-10-10'));
   assert.ok(main.innerHTML.includes('KES 8.00'),'charged penalty is not counted again as collected profit');
+  const originalFetch=context.fetchPagedBusinessRows;
+  const allTimeColumns={};
+  context.fetchPagedBusinessRows=async(table,configure,columns)=>{
+    allTimeColumns[table]=columns;
+    return originalFetch(table,configure,columns);
+  };
+  context.appFilters.accounting.type='all';
+  await context.renderAccountingLegacy();
+  assert.ok(main.innerHTML.includes('KES 38.00'),'All Time renders historical income');
+  assert.ok(!allTimeColumns.loan_repayments.includes('loans('),'All Time uses the already loaded loans instead of embedding every repayment');
   const waivedHtml=context.accountingPenaltyHtml({data:[...charged,{penalty_amount:50,is_waived:true,charged_on:'2026-10-09'}]});
   assert.ok(waivedHtml.includes('KES 525.00'));assert.ok(waivedHtml.includes('KES 50.00'));assert.ok(!waivedHtml.includes('KES 575.00'),'waived charges excluded from applied total');
   const many=Array.from({length:25},(_,n)=>({id:String(n).padStart(2,'0'),charged_on:'2026-10-10',client_name:'Client '+n,penalty_amount:10,is_waived:n>=20}));
