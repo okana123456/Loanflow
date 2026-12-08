@@ -698,9 +698,9 @@ async function loadBriptaTables(tables,{force=false,fresh=false}={}){
   return cachedData;
 }
 async function ensureBriptaOfficerRoster(){
-  // An empty cached snapshot can make both officer pages look as though the
-  // business has no staff. Recheck only the two small identity tables once.
-  if((cachedData.staff||[]).length && (cachedData.loans||[]).length)return;
+  // A stale snapshot can contain staff and loans but no visible portfolios.
+  // Recheck the two small identity tables before declaring the roster empty.
+  if((cachedData.staff||[]).some(reportingOfficerVisible))return;
   await loadBriptaTables(['loan_staff','loans'],{force:true,fresh:true});
 }
 async function refreshBriptaOfficerSchedules(){
