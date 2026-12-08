@@ -74,7 +74,7 @@ console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/P
   Object.assign(context,{
     $:()=>main,document:{getElementById:()=>null},charts:{},currentUser:{id:'juma',business_id:'BIZ-B3F5E5D9',name:'Juma Gad',role:'admin'},
     selectedBranchId:null,cachedData:{loans:loans.map(l=>({...l,loan_officer_id:'juma'})),schedules,repayments:[],applications:[],clients:[],staff:[{id:'juma',name:'Juma Gad',role:'loan_officer',is_active:true}]},
-    loadBriptaTables:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',kenyaDateISO:()=> '2026-10-02',shiftISODate:(d,n)=>d,repaymentBusinessDate:date,
+    loadBriptaTables:async()=>{},ensureBriptaOfficerRoster:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',kenyaDateISO:()=> '2026-10-02',shiftISODate:(d,n)=>d,repaymentBusinessDate:date,
     fmtDate:x=>x,fmtLongDate:x=>x,statusBadge:x=>x,branchName:()=> 'Migori',getDateFilterHtml:()=>'',appFilters:{dashboard:{type:'this_month'}},
     filterByDate:rows=>rows,toast:message=>errors.push(message)
   });

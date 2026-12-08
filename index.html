@@ -697,6 +697,12 @@ async function loadBriptaTables(tables,{force=false,fresh=false}={}){
   hydrateBriptaRelations();
   return cachedData;
 }
+async function ensureBriptaOfficerRoster(){
+  // An empty cached snapshot can make both officer pages look as though the
+  // business has no staff. Recheck only the two small identity tables once.
+  if((cachedData.staff||[]).length && (cachedData.loans||[]).length)return;
+  await loadBriptaTables(['loan_staff','loans'],{force:true,fresh:true});
+}
 async function refreshBriptaOfficerSchedules(){
   const officers=(cachedData.staff||[]).filter(reportingOfficerVisible);
   const isManager=hasRole('admin','branch_manager');
@@ -5897,6 +5903,7 @@ async function renderOfficerDashboard(skipLoad=false){
     const nowM=localISODate().slice(0,7);
 
     if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_schedules','loan_staff']);
+    await ensureBriptaOfficerRoster();
 
     // Admins can view any loan officer; officers always see themselves.
     const isAdmin=hasRole('admin','branch_manager');
@@ -5909,7 +5916,7 @@ async function renderOfficerDashboard(skipLoad=false){
     const selOfficerId=isAdmin?(officers.some(o=>o.id===window._odSelOfficer)?window._odSelOfficer:officers[0]?.id):currentUser.id;
     window._odSelOfficer=selOfficerId;
     const selOfficer=officers.find(o=>o.id===selOfficerId)||officers[0];
-    if(!selOfficer){main.innerHTML='<div class="empty-state"><p>No officer data found.</p></div>';return;}
+    if(!selOfficer){main.innerHTML='<div class="empty-state"><p>No active loan-officer portfolio is available. Check the branch filter or refresh the page.</p></div>';return;}
 
     const oLoans=(cachedData.loans||[]).filter(l=>canonicalLoanOfficerId(l.loan_officer_id)===selOfficerId);
     const allReps=cachedData.repayments||[];
@@ -6821,6 +6828,7 @@ async function renderOfficerPerformance(skipLoad=false){
   main.innerHTML='<div class="loading-overlay"><div class="spinner"></div></div>';
   try{
     if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_applications','loan_staff','loan_schedules']);
+    await ensureBriptaOfficerRoster();
     const allLoans=cachedData.loans||[];
     const allReps=cachedData.repayments||[];
     const allApps=cachedData.applications||[];
