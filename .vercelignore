@@ -1,0 +1,8 @@
+# Deploy only the Bripta browser app and the existing Vercel payment callback.
+# All SQL, documents, tools, workflow files, and Supabase sources stay private.
+/*
+!index.html
+!collection-tracking.js
+!bripta-client-documents.js
+!bripta-financial-statements.js
+!api
