@@ -1838,22 +1838,28 @@ function showApp(){
   const displayRole = (currentUser.role||'viewer').split(',').map(r => r.replace(/_/g, ' ').toUpperCase()).join(', ');
   $('#sidebarUser').innerHTML=`<strong>${currentUser.name}</strong><br><span class="badge badge-blue" style="max-width:200px;white-space:normal;display:inline-block">${displayRole}</span>`;
   buildSidebar();
-  loadBranchContext().then(()=>{ buildSidebar(); if(currentSection)navigateTo(currentSection); }).catch(e=>console.warn('Branch context unavailable',e));
-  
+
   // Restore previous section or navigate to default view based on roles
   // Strict role-based defaults: officers → officer_performance, cashiers → repayments
   const savedSection = localStorage.getItem('bripta_last_section');
   const onlyOfficer = hasRole('loan_officer') && !hasRole('admin','branch_manager','cashier');
   const onlyCashier = hasRole('cashier') && !hasRole('admin','branch_manager','loan_officer');
-  if (savedSection && !(onlyOfficer && savedSection==='dashboard') && !(onlyCashier && savedSection==='dashboard')) {
-      navigateTo(savedSection);
-  } else {
-      if(hasRole('admin', 'branch_manager')) navigateTo('dashboard');
-      else if(onlyCashier) navigateTo('repayments');
-      else if(hasRole('cashier')) navigateTo('repayments');
-      else if(hasRole('loan_officer')) navigateTo('officer_dashboard');
-      else navigateTo('calculator');
-  }
+  const defaultSection=hasRole('admin','branch_manager')?'dashboard'
+    :hasRole('cashier')?'repayments'
+    :hasRole('loan_officer')?'officer_dashboard':'calculator';
+  const initialSection=savedSection && !(onlyOfficer && savedSection==='dashboard')
+    && !(onlyCashier && savedSection==='dashboard')?savedSection:defaultSection;
+  // Wait for the saved/assigned branch before reading portfolio tables. Loading
+  // once also avoids an overlapping all-branch read on every sign-in.
+  showLoading($('#mainContent'));
+  loadBranchContext().catch(e=>{
+    console.warn('Branch context unavailable',e);
+    if(!hasRole('admin'))selectedBranchId=currentUser?.branch_id||null;
+  }).then(()=>{
+    if(!currentUser)return;
+    buildSidebar();
+    navigateTo(initialSection);
+  });
   
   loadCachedServiceBilling();
   renderServiceBillingOverlay();
@@ -2220,15 +2226,15 @@ async function renderDashboard(skipLoad=false){
       .filter(s=>activeLoanIdSet.has(s.loan_id));
     const dailyDueAmt    = dailyDueScheds.reduce((s,sc)=>s+Number(sc.total_due||0),0);
     const dailyDueLoanIds = new Set(dailyDueScheds.map(s=>s.loan_id));
-    const dailyState=BriptaReporting.allocatedSchedules(allLoans,allScheds,allReps,todayStr,repaymentBusinessDate);
-    const dailyPaidAmt=BriptaReporting.periodCollection(dailyState.schedules,s=>s.due_date===todayStr&&activeLoanIdSet.has(s.loan_id),todayStr).paid;
-    const dailyRate      = dailyDueAmt>0 ? (dailyPaidAmt/dailyDueAmt)*100 : 0;
-    const dailyUnpaid    = Math.max(0, dailyDueAmt - dailyPaidAmt);
-
     // Include loans completed during the period; late receipts settle their original dues.
     const periodEnd=f.type==='yesterday'?shiftISODate(todayStr,-1):f.type==='custom'&&f.end&&f.end<todayStr?f.end:todayStr;
     const collectionLoans=allLoans.filter(l=>['active','completed'].includes(l.status));
     const periodState=BriptaReporting.allocatedSchedules(collectionLoans,allScheds,allReps,periodEnd,repaymentBusinessDate);
+    const dailyState=periodEnd===todayStr?periodState
+      :BriptaReporting.allocatedSchedules(allLoans,allScheds,allReps,todayStr,repaymentBusinessDate);
+    const dailyPaidAmt=BriptaReporting.periodCollection(dailyState.schedules,s=>s.due_date===todayStr&&activeLoanIdSet.has(s.loan_id),todayStr).paid;
+    const dailyRate      = dailyDueAmt>0 ? (dailyPaidAmt/dailyDueAmt)*100 : 0;
+    const dailyUnpaid    = Math.max(0, dailyDueAmt - dailyPaidAmt);
     const selectedScheduleIds=new Set(filterByDate(periodState.schedules,'due_date',f).map(s=>s.id));
     const periodStats=BriptaReporting.periodCollection(periodState.schedules,s=>selectedScheduleIds.has(s.id),periodEnd);
     const filteredScheds_arrived=periodStats.arrived;
@@ -2271,9 +2277,16 @@ async function renderDashboard(skipLoad=false){
     );
     const arrearsLoanIds = new Set([...currentlyOverdueIds, ...hasOverdueSchedule]);
     // Arrears collected — any payment made strictly AFTER a schedule's due date for that loan
+    const earliestDueByLoan=new Map();
+    for(const schedule of allScheds){
+      const previous=earliestDueByLoan.get(schedule.loan_id);
+      if(schedule.due_date && (!previous || schedule.due_date<previous))
+        earliestDueByLoan.set(schedule.loan_id,schedule.due_date);
+    }
     const arrearsReps = filteredReps.filter(r => {
       const payDate = r.payment_date || (r.created_at ? r.created_at.slice(0,10) : todayStr);
-      return allScheds.some(s => s.loan_id === r.loan_id && s.due_date < payDate);
+      const firstDue=earliestDueByLoan.get(r.loan_id);
+      return firstDue && firstDue<payDate;
     });
     const arrearsCollected = arrearsReps.reduce((s,r)=>s+Number(r.amount||0),0);
     const arrearsCollectedCount = arrearsReps.length;
