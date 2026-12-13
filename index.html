@@ -605,6 +605,29 @@ function isBriptaOfficerOnly(){
   return hasRole('loan_officer') && !hasRole('admin','branch_manager');
 }
 async function fetchBriptaPortfolioRows(table,configureQuery,since=null){
+  if(table==='loan_repayments' && hasRole('admin','branch_manager')){
+    const rows=[];
+    let after=null;
+    for(let page=0;page<200;page++){
+      const {data,error}=await supabaseClient.rpc('bripta_manager_repayment_page',{
+        p_branch:selectedBranchId,p_after:after,p_since:since,p_limit:500
+      });
+      if(error){
+        // Keep older installations working until the SQL update is applied.
+        if(page===0 && ['PGRST202','42883'].includes(error.code))
+          return fetchPagedBusinessRows(table,configureQuery);
+        return {data:[],error};
+      }
+      if(data?.staff_id!==currentUser.id || !Array.isArray(data?.rows))
+        return {data:[],error:{message:'Your staff session has changed. Please sign out and sign in again.'}};
+      rows.push(...data.rows);
+      if(!data.next_after)return {data:rows,error:null};
+      if(data.next_after===after)
+        return {data:[],error:{message:'Could not advance through repayment records. Please retry.'}};
+      after=data.next_after;
+    }
+    return {data:[],error:{message:'Repayment history is too large to load completely. Contact your administrator.'}};
+  }
   if(!isBriptaOfficerOnly()||!['loan_clients','loans','loan_applications','loan_schedules','loan_repayments','loan_staff'].includes(table))
     return fetchPagedBusinessRows(table,configureQuery);
   // The server checks the authenticated officer once per page and performs
