@@ -78,7 +78,7 @@ console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/P
     fmtDate:x=>x,fmtLongDate:x=>x,statusBadge:x=>x,branchName:()=> 'Migori',getDateFilterHtml:()=>'',appFilters:{dashboard:{type:'this_month'}},
     filterByDate:rows=>rows,toast:message=>errors.push(message)
   });
-  const visibleStart=html.indexOf('function reportingOfficerVisible(');
+  const visibleStart=html.indexOf('function portfolioLoanOwnedByStaff(');
   vm.runInContext(html.slice(visibleStart,html.indexOf('\n//',visibleStart)),context);
   for(const name of ['renderDashboard','renderOfficerDashboard','renderOfficerPerformance']){
     const start=html.indexOf('async function '+name+'(');

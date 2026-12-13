@@ -23,6 +23,11 @@ const officers=branch=>Array.from(context.currentAccountingPortfolioOfficers(sta
 assert.deepEqual(officers(migori),['faith','juma','phelix']);
 assert.deepEqual(officers(mbita),['george','james']);
 assert.deepEqual(officers(null),['faith','juma','phelix','george','james']);
+staff.find(s=>s.id==='george').role='branch_manager';
+assert.deepEqual(officers(mbita),['james'],'a manager without a portfolio in this period is hidden');
+const mbitaOwners=new Set(['george']);
+assert.deepEqual(Array.from(context.currentAccountingPortfolioOfficers(staff,mbita,mbitaOwners),s=>s.id),['george','james']);
+assert.deepEqual(Array.from(context.currentAccountingPortfolioOfficers(staff,migori,mbitaOwners),s=>s.id),['faith','juma','phelix']);
 assert.equal(context.briptaAccountingRevenueOwner('george',migori,staff),'brian');
 assert.equal(context.briptaAccountingRevenueOwner(null,migori,staff),'brian');
 assert.equal(context.briptaAccountingRevenueOwner('george',mbita,staff),'george');

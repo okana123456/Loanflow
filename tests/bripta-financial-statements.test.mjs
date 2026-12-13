@@ -95,9 +95,9 @@ try{
         penalties_collected:3,principal_recovered:27,repayment_count:1
       }],repayment_count:1,approved_expenses:30}};
       assert.equal(name,'bripta_financial_statements');return {data:r};}},
-    fetchPagedBusinessRows:async table=>({data:table==='loans'?[{id:'loan',client_id:'client',loan_officer_id:'officer',processing_fee:10,disbursed_amount:100,disbursement_date:'2026-10-01',status:'active'}]:
+    fetchPagedBusinessRows:async table=>({data:table==='loans'?[{id:'loan',client_id:'client',loan_officer_id:'officer',branch_id:id(1),processing_fee:10,disbursed_amount:100,disbursement_date:'2026-10-01',status:'active'}]:
       table==='loan_repayments'?[{loan_id:'loan',amount:50,loan_portion:50,interest_portion:20,penalty_portion:3,payment_date:'2026-10-02'}]:
-      table==='loan_clients'?[{id:'client',loan_officer_id:'officer',created_at:'2026-10-01'}]:[{id:'officer',name:'Officer',role:'loan_officer',is_active:true}]})});
+      table==='loan_clients'?[{id:'client',loan_officer_id:'officer',branch_id:id(1),created_at:'2026-10-01'}]:[{id:'officer',name:'Officer',role:'branch_manager',branch_id:id(1),is_active:true}]})});
   const fragment=(a,b)=>{const start=html.indexOf(a);return html.slice(start,html.indexOf(b,start+a.length));};
   vm.runInContext(fragment('function kenyaDateISO(','const $$ ='),context);
   vm.runInContext(readFileSync(new URL('../bripta-financial-statements.js',import.meta.url),'utf8'),context);
@@ -106,6 +106,7 @@ try{
   assert.equal(sheet.assets,1070);assert.equal(sheet.retained,70);assert.equal(sheet.equity,1070);assert.equal(sheet.difference,0);
   vm.runInContext(fragment('async function renderAccountingLegacy()','// ═══ MULTI-BRANCH'),context);
   await context.renderAccountingLegacy();assert.deepEqual(errors,[]);
+  assert.ok(main.innerHTML.includes('<span>Officer</span>'),'branch manager with a portfolio appears in revenue breakdown');
   assert.ok(main.innerHTML.includes('KES 38.00'),'original revenue retained');
   assert.ok(main.innerHTML.includes('KES 8.00'),'net profit deducts approved expense once');
   assert.ok(main.innerHTML.includes('Balance Sheet'));assert.ok(main.innerHTML.includes('1 loan disbursements'),'missing history explicitly shown');

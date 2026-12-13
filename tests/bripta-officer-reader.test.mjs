@@ -113,7 +113,7 @@ try{
     toast:message=>errors.push(message)
   });
   vm.runInContext(fragment('function isBriptaOfficerOnly(','\nasync function refreshBriptaReports('),context);
-  vm.runInContext(fragment('function reportingOfficerVisible(','\n// ═══ KEEP ALIVE PING'),context);
+  vm.runInContext(fragment('function portfolioLoanOwnedByStaff(','\n// ═══ KEEP ALIVE PING'),context);
   vm.runInContext(fragment('let repPage=1;','\nasync function confirmMpesaPayment('),context);
   await context.renderRepayments();
   assert.deepEqual(errors,[]);

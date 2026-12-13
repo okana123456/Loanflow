@@ -66,7 +66,7 @@ const officerContext=vm.createContext({
   currentUser:{id:'officer-1',role:'loan_officer'},selectedBranchId:'migori',cachedData:{loans:[]},
   canonicalLoanOfficerId:id=>id
 });
-vm.runInContext(between('function reportingOfficerVisible(','\n// ═══ KEEP ALIVE PING'),officerContext);
+vm.runInContext(between('function portfolioLoanOwnedByStaff(','\n// ═══ KEEP ALIVE PING'),officerContext);
 officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
 
 (async()=>{
@@ -218,6 +218,7 @@ officerContext.branchName=id=>id==='migori'?'Migori':'Mbita';
     }})})}),
     readBriptaCache:async()=>null,writeBriptaCache:async()=>{}
   });
+  vm.runInContext(between('function portfolioLoanOwnedByStaff(','function reportingOfficerVisible('),scheduleContext);
   vm.runInContext(between('async function refreshBriptaOfficerSchedules(','\nasync function refreshBriptaReports('),scheduleContext);
   await scheduleContext.refreshBriptaOfficerSchedules();
   assert.deepEqual(Array.from(scheduleContext.cachedData.schedules,row=>row.id),['other','new']);

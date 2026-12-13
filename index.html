@@ -468,18 +468,18 @@ async function assignedLoanOfficerForClient(clientId,preferredIds=[]){
     .eq('business_id',currentUser.business_id).single();
   if(clientError)throw clientError;
   const candidates=[...new Set([client.loan_officer_id,...preferredIds,
-    hasRole('loan_officer')&&!hasRole('admin','branch_manager')?currentUser.id:null]
+    hasRole('loan_officer','branch_manager')&&!hasRole('admin')?currentUser.id:null]
     .map(canonicalLoanOfficerId).filter(Boolean))];
-  if(!candidates.length)throw new Error('Assign this client to an active loan officer before issuing a loan.');
+  if(!candidates.length)throw new Error('Assign this client to an active portfolio owner before issuing a loan.');
   const{data:staff,error:staffError}=await sb('loan_staff')
     .select('id,role,is_active,branch_id').eq('business_id',currentUser.business_id).in('id',candidates);
   if(staffError)throw staffError;
   const officer=candidates.map(id=>(staff||[]).find(s=>s.id===id)).find(s=>{
     if(!s||s.is_active===false||s.branch_id!==client.branch_id)return false;
     const roles=(s.role||'').split(',').map(r=>r.trim());
-    return roles.includes('loan_officer')&&!roles.includes('admin')&&!roles.includes('branch_manager');
+    return (roles.includes('loan_officer')||roles.includes('branch_manager'))&&!roles.includes('admin');
   });
-  if(!officer)throw new Error('No active loan officer assigned in this client’s branch. Update the client’s officer assignment first.');
+  if(!officer)throw new Error('No active portfolio owner assigned in this client’s branch. Update the client’s assignment first.');
   return officer.id;
 }
 
@@ -709,8 +709,9 @@ async function refreshBriptaOfficerSchedules(){
   const selectedId=isManager
     ? (officers.some(o=>o.id===window._odSelOfficer)?window._odSelOfficer:officers[0]?.id)
     : currentUser.id;
+  const selectedOfficer=officers.find(o=>o.id===selectedId);
   const loanIds=[...new Set((cachedData.loans||[])
-    .filter(loan=>canonicalLoanOfficerId(loan.loan_officer_id)===selectedId)
+    .filter(loan=>selectedOfficer && portfolioLoanOwnedByStaff(loan,selectedOfficer))
     .map(loan=>loan.id))];
   if(!loanIds.length)return;
   const branchId=selectedBranchId;
@@ -796,13 +797,22 @@ async function refreshBriptaArrears(){
     navigateTo('overdue');
   }catch(e){toast('Could not refresh arrears: '+e.message,'error');}
 }
+function portfolioLoanOwnedByStaff(loan,staff){
+  if(canonicalLoanOfficerId(loan.loan_officer_id)!==staff.id)return false;
+  const roles=(staff.role||'').split(',').map(r=>r.trim());
+  // A manager's portfolio is limited to the branch they manage. Older loans
+  // attributed to the same person in another branch stay out of this report.
+  return !roles.includes('branch_manager') || loan.branch_id===staff.branch_id;
+}
 function reportingOfficerVisible(s){
   const roles=(s.role||'').split(',').map(r=>r.trim());
   const hasActivePortfolio=(cachedData.loans||[]).some(l=>
-    canonicalLoanOfficerId(l.loan_officer_id)===s.id && l.status==='active');
-  return s.is_active!==false && roles.includes('loan_officer') && !roles.some(r=>['admin','branch_manager'].includes(r))
+    portfolioLoanOwnedByStaff(l,s) && l.status==='active');
+  return s.is_active!==false && !roles.includes('admin') &&
+    (roles.includes('loan_officer')||roles.includes('branch_manager'))
     && hasActivePortfolio
-    && (s.id===currentUser?.id || !selectedBranchId || s.branch_id===selectedBranchId || (cachedData.loans||[]).some(l=>canonicalLoanOfficerId(l.loan_officer_id)===s.id));
+    && (s.id===currentUser?.id || !selectedBranchId || s.branch_id===selectedBranchId ||
+      (cachedData.loans||[]).some(l=>portfolioLoanOwnedByStaff(l,s)));
 }
 function officerPortfolioBranchLabel(officer,loans=[]){
   if(selectedBranchId)return branchName(selectedBranchId);
@@ -813,7 +823,7 @@ function officerPerformanceLoans(officer,allLoans,activePortfolio){
   // Historical loans in a former branch must not make a transferred officer
   // appear to own that branch's current portfolio or collections.
   const branches=new Set(activePortfolio.map(l=>l.branch_id).filter(Boolean));
-  return allLoans.filter(l=>canonicalLoanOfficerId(l.loan_officer_id)===officer.id &&
+  return allLoans.filter(l=>portfolioLoanOwnedByStaff(l,officer) &&
     (!branches.size || branches.has(l.branch_id)));
 }
 
@@ -5916,9 +5926,9 @@ async function renderOfficerDashboard(skipLoad=false){
     const selOfficerId=isAdmin?(officers.some(o=>o.id===window._odSelOfficer)?window._odSelOfficer:officers[0]?.id):currentUser.id;
     window._odSelOfficer=selOfficerId;
     const selOfficer=officers.find(o=>o.id===selOfficerId)||officers[0];
-    if(!selOfficer){main.innerHTML='<div class="empty-state"><p>No active loan-officer portfolio is available. Check the branch filter or refresh the page.</p></div>';return;}
+    if(!selOfficer){main.innerHTML='<div class="empty-state"><p>No active portfolio is available. Check the branch filter or refresh the page.</p></div>';return;}
 
-    const oLoans=(cachedData.loans||[]).filter(l=>canonicalLoanOfficerId(l.loan_officer_id)===selOfficerId);
+    const oLoans=(cachedData.loans||[]).filter(l=>portfolioLoanOwnedByStaff(l,selOfficer));
     const allReps=cachedData.repayments||[];
     const allScheds=cachedData.schedules||[];
     const allClients=cachedData.clients||[];
@@ -6851,7 +6861,7 @@ async function renderOfficerPerformance(skipLoad=false){
     window._perfRows = []; // reset
     const rows = filteredOfficers.map(o=>{
       // Match loans where loan_officer_id === o.id (also include apps later)
-      const quality=BriptaReporting.qualityTotals(portfolioQuality.active.filter(l=>canonicalLoanOfficerId(l.loan_officer_id)===o.id));
+      const quality=BriptaReporting.qualityTotals(portfolioQuality.active.filter(l=>portfolioLoanOwnedByStaff(l,o)));
       const oActive = quality.active;
       const oLoans = officerPerformanceLoans(o,allLoans,oActive);
       const activeBranches=new Set(oActive.map(l=>l.branch_id).filter(Boolean));
@@ -7292,14 +7302,14 @@ async function startSmsBundlePayment(btn){
   }
 }
 
-function currentAccountingPortfolioOfficers(staff,branchId){
+function currentAccountingPortfolioOfficers(staff,branchId,managerPortfolioIds=new Set()){
   return (staff||[]).filter(s=>{
     const roles=(s.role||'').split(',').map(role=>role.trim());
     const normalizedName=String(s.name||'').replace(/\s+/g,' ').trim().toLowerCase();
     const hiddenForBripta=currentUser?.business_id==='BIZ-B3F5E5D9' &&
       (normalizedName==='brian ochieng'||normalizedName==='william omuya');
-    return s.is_active!==false && roles.includes('loan_officer')
-      && !roles.includes('admin') && !roles.includes('branch_manager')
+    return s.is_active!==false && !roles.includes('admin')
+      && (roles.includes('branch_manager') ? managerPortfolioIds.has(s.id) : roles.includes('loan_officer'))
       && !hiddenForBripta
       && (!branchId || s.branch_id===branchId);
   });
@@ -7486,7 +7496,17 @@ async function renderAccountingLegacy() {
       };
       return officerStats[offId];
     };
-    const currentPortfolioOfficers=currentAccountingPortfolioOfficers(staffData,selectedBranchId);
+    const managerPortfolioIds=new Set(allLoansForMapping.filter(l=>l.branch_id && staffData.some(s=>s.id===canonicalLoanOfficerId(l.loan_officer_id) && s.branch_id===l.branch_id))
+      .map(l=>canonicalLoanOfficerId(l.loan_officer_id)));
+    filteredReps.forEach(r=>{
+      const id=canonicalLoanOfficerId(allTime?r.loan_officer_id:loanMap[r.loan_id]?.loan_officer_id);
+      if(id && staffData.some(s=>s.id===id && s.branch_id===(allTime?r.branch_id:loanMap[r.loan_id]?.branch_id)))managerPortfolioIds.add(id);
+    });
+    filteredClients.forEach(c=>{
+      const id=clientToOfficer[c.id];
+      if(id && staffData.some(s=>s.id===id && s.branch_id===c.branch_id))managerPortfolioIds.add(id);
+    });
+    const currentPortfolioOfficers=currentAccountingPortfolioOfficers(staffData,selectedBranchId,managerPortfolioIds);
     currentPortfolioOfficers.forEach(s => {
       officerStats[s.id] = { name: s.name, reg: 0, proc: 0, interest: 0, total: 0 };
     });
