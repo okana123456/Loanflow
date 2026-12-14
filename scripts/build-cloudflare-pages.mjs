@@ -14,11 +14,16 @@ const runtimeFiles = [
   'collection-tracking.js',
   'bripta-client-documents.js',
   'bripta-financial-statements.js',
+  'manifest.webmanifest',
+  'sw.js',
+  'icons/bripta-192.png',
+  'icons/bripta-512.png',
 ];
 
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 for (const name of runtimeFiles) {
+  await mkdir(dirname(join(output, name)), { recursive: true });
   await copyFile(join(root, name), join(output, name));
 }
 await writeFile(join(output, '_headers'), `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: SAMEORIGIN\n`);
@@ -27,8 +32,12 @@ await writeFile(join(output, '_headers'), `/*\n  X-Content-Type-Options: nosniff
 await writeFile(join(output, '404.html'), '<!doctype html><html lang="en"><meta charset="utf-8"><title>Not found</title><h1>Not found</h1><a href="/">Return to Bripta</a></html>\n');
 
 const actual = (await readdir(output)).sort();
-const expected = [...runtimeFiles, '_headers', '404.html'].sort();
+const expected = [...new Set(runtimeFiles.map(name=>name.split('/')[0])), '_headers', '404.html'].sort();
 if (JSON.stringify(actual) !== JSON.stringify(expected)) {
   throw new Error(`Unexpected Cloudflare output: ${actual.join(', ')}`);
+}
+const actualIcons=(await readdir(join(output,'icons'))).sort();
+if(JSON.stringify(actualIcons)!==JSON.stringify(['bripta-192.png','bripta-512.png'])){
+  throw new Error(`Unexpected Cloudflare icons: ${actualIcons.join(', ')}`);
 }
 console.log(`Cloudflare output: ${actual.join(', ')}`);
