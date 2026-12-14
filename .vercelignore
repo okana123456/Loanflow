@@ -2,6 +2,9 @@
 # All SQL, documents, tools, workflow files, and Supabase sources stay private.
 /*
 !index.html
+!manifest.webmanifest
+!sw.js
+!icons
 !collection-tracking.js
 !bripta-client-documents.js
 !bripta-financial-statements.js
