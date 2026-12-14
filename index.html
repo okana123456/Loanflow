@@ -2767,15 +2767,22 @@ function filterClients(q){
 
 async function openAddClientModal(){
   // Fetch staff for officer assignment dropdown
-  const {data:staffList} = await sb('loan_staff').select('id,name,role,branch_id').eq('business_id',BRIPTA_BUSINESS_ID).eq('is_active', true);
-  const officers = (staffList||[]).filter(s=>{ const roles=(s.role||'').split(','); return roles.some(r=>r.trim()==='loan_officer'); });
+  const {data:staffList,error:staffError} = await sb('loan_staff').select('id,name,role,branch_id').eq('business_id',BRIPTA_BUSINESS_ID).eq('is_active', true);
+  if(staffError)return toast('Could not load portfolio owners: '+staffError.message,'error');
+  const eligible=s=>{
+    const roles=(s.role||'').split(',').map(r=>r.trim());
+    return !roles.includes('admin') && (roles.includes('loan_officer')||roles.includes('branch_manager'));
+  };
+  const officers=(staffList||[]).filter(eligible);
+  if(eligible(currentUser) && !officers.some(s=>s.id===currentUser.id))officers.push(currentUser);
   const isOfficerOnly = hasRole('loan_officer') && !hasRole('admin','branch_manager');
+  const selfPortfolioManager=hasRole('branch_manager')&&!hasRole('admin');
   const officerDropdown = `
     <div class="form-group">
-      <label>Assign to Loan Officer${hasRole('admin','branch_manager')?' *':''}</label>
+      <label>Assign to Portfolio Owner *</label>
       <select class="select" id="cAssignedOfficer" ${isOfficerOnly?'disabled':''}>
-        <option value="">— Select Officer —</option>
-        ${officers.map(o=>`<option value="${o.id}" ${o.id===currentUser.id&&isOfficerOnly?'selected':''}>${o.name} (${(o.role||'').replace(/,/g,', ')})</option>`).join('')}
+        <option value="">— Select Portfolio Owner —</option>
+        ${officers.map(o=>`<option value="${o.id}" ${o.id===currentUser.id&&(isOfficerOnly||selfPortfolioManager)?'selected':''}>${escapeHtml(o.name)} (${escapeHtml((o.role||'').replace(/,/g,', '))})</option>`).join('')}
       </select>
     </div>`;
   openModal(`
@@ -2831,8 +2838,8 @@ async function saveClient(){
 
     const todayStr=today();
     const userNotes=($('#cNotes').value||'').trim();
-    const isOfficerOnly=hasRole('loan_officer')&&!hasRole('admin','branch_manager');
-    const assignedOfficerId=canonicalLoanOfficerId(($('#cAssignedOfficer')?.value||(isOfficerOnly?currentUser?.id:'')||'').trim());
+    const selfPortfolioOwner=hasRole('loan_officer','branch_manager')&&!hasRole('admin');
+    const assignedOfficerId=canonicalLoanOfficerId(($('#cAssignedOfficer')?.value||(selfPortfolioOwner?currentUser?.id:'')||'').trim());
     if(!assignedOfficerId){
       if(btn){btn.disabled=false;btn.textContent='Save Client';}
       return toast('Please assign the client to a loan officer','warning');
