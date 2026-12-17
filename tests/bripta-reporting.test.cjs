@@ -59,7 +59,7 @@ const inlineReporting=html.match(/<!-- Keep this inline reporting module in sync
 assert.ok(inlineReporting,'the report module must load inside the page');
 assert.equal(inlineReporting[1].trim(),fs.readFileSync(new URL('../bripta-reporting.js',`file://${__filename.replace(/\\/g,'/')}`),'utf8').trim(),
   'the inline and tested reporting implementations must match');
-assert.ok(html.includes('<script src="collection-tracking.js?v=20261204"></script>'));
+assert.ok(html.includes('<script src="collection-tracking.js?v=20261217"></script>'));
 // Execute the actual HTML renderer with two loans for one client.
 const context=vm.createContext({BriptaReporting:R,CollectionTracking,window:{_staffMap:{}},canonicalLoanOfficerId:x=>x,hasRole:()=>true,escapeHtml:x=>String(x),fmtMoney:x=>String(x)});
 const fn=html.slice(html.indexOf('function buildDueTodayTable('),html.indexOf('async function loadDueByDate('));

@@ -25,6 +25,10 @@ const repayments=[
 const snapshot=JSON.stringify({loans,schedules,repayments});
 const dateOf=repayment=>repayment.payment_date;
 const rows=Tracking.progress(Reporting,loans,schedules,repayments,'2026-12-05','2026-12-04','2026-12-05',dateOf,id=>id);
+assert.deepEqual(Tracking.dailyRows(Reporting,loans,schedules,repayments,'2026-12-05',dateOf,id=>id),rows,
+  'officer dashboard and performance tracking use the same daily client rows');
+assert.equal(Tracking.summary(Tracking.dailyRows(Reporting,loans.slice(0,3),schedules,repayments,'2026-12-05',dateOf,id=>id)).rate,2/3*100,
+  'an officer portfolio rate counts fully cleared clients rather than amounts paid');
 assert.equal(rows.length,4);
 assert.deepEqual(Tracking.summary(rows,'before'),{
   due:4,target:3,prepaid:1,cleared:1,clearedOnDay:0,remaining:3,rate:25,

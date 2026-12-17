@@ -45,6 +45,12 @@
     return {due,target:Math.floor(due*0.95),prepaid,cleared,clearedOnDay:Math.max(0,cleared-prepaid),
       remaining:due-cleared,rate:due?cleared/due*100:0};
   }
+  function dailyRows(reporting,loans,schedules,repayments,date,dateOf,officerOf){
+    if(!validDate(date))return [];
+    const previous=new Date(`${date}T00:00:00Z`);
+    previous.setUTCDate(previous.getUTCDate()-1);
+    return progress(reporting,loans,schedules,repayments,date,previous.toISOString().slice(0,10),date,dateOf,officerOf);
+  }
   let dashboard=null,selectedDate=null,exportRows={daily:[],prepayment:[]};
   const safe=value=>String(value??'').replace(/[&<>"']/g,char=>({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
@@ -123,7 +129,7 @@
     const tomorrow=dashboard.shiftDate(date,1);
     const visible=new Set(dashboard.officers.map(officer=>officer.id));
     const args=[dashboard.reporting,dashboard.loans,dashboard.schedules,dashboard.repayments];
-    const daily=progress(...args,date,dashboard.shiftDate(date,-1),date,dashboard.dateOf,dashboard.officerOf)
+    const daily=dailyRows(...args,date,dashboard.dateOf,dashboard.officerOf)
       .filter(row=>visible.has(row.officerId));
     const prepayment=progress(...args,tomorrow,date,date,dashboard.dateOf,dashboard.officerOf)
       .filter(row=>visible.has(row.officerId));
@@ -155,7 +161,7 @@
     XLSX.utils.book_append_sheet(book,sheet,kind==='daily'?'Daily CR':'Prepayment CR');
     XLSX.writeFile(book,`${dashboard.brand}_${kind}_CR_${dueDate}.xlsx`);
   }
-  const api={progress,summary,configure,render,download};
+  const api={progress,dailyRows,summary,configure,render,download};
   if(typeof module!=='undefined')module.exports=api;
   root.CollectionTracking=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

@@ -427,7 +427,7 @@ tr:hover{background:rgba(228,210,104,.2)}
 })(typeof globalThis!=='undefined'?globalThis:this);
 
 </script>
-<script src="collection-tracking.js?v=20261204"></script>
+<script src="collection-tracking.js?v=20261217"></script>
 <script src="bripta-client-documents.js"></script>
 <script src="bripta-financial-statements.js"></script>
 <script>
@@ -5959,7 +5959,7 @@ async function renderOfficerDashboard(skipLoad=false){
   const main=$('#mainContent');
   main.innerHTML='<div class="loading-overlay"><div class="spinner"></div></div>';
   try{
-    const todayStr=today();
+    const todayStr=kenyaDateISO();
     const nowM=localISODate().slice(0,7);
 
     if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_repayments','loan_schedules','loan_staff']);
@@ -6023,7 +6023,10 @@ async function renderOfficerDashboard(skipLoad=false){
       .reduce((s,l)=>s+Number(l.principal_amount||0),0);
 
     const dailyStats=BriptaReporting.periodCollection(officerState.schedules,s=>s.due_date===todayStr,todayStr);
-    const dailyDue=dailyStats.due,dailyPaid=dailyStats.paid,dailyRate=dailyStats.rate;
+    const dailyDue=dailyStats.due,dailyPaid=dailyStats.paid;
+    const dailyClients=CollectionTracking.summary(CollectionTracking.dailyRows(
+      BriptaReporting,oLoans,oScheds,oReps,todayStr,repaymentBusinessDate,canonicalLoanOfficerId));
+    const dailyRate=dailyClients.rate;
     const monthlyStats=BriptaReporting.periodCollection(officerState.schedules,s=>s.due_date.startsWith(nowM),todayStr);
     const monthDue=monthlyStats.due,monthPaid=monthlyStats.paid,monthlyRate=monthlyStats.rate;
 
@@ -6117,18 +6120,19 @@ async function renderOfficerDashboard(skipLoad=false){
           <div class="dash-rate-bar" style="margin-bottom:10px"><div class="dash-rate-fill" style="width:${Math.min(100,dailyRate).toFixed(1)}%;background:${rateColor(dailyRate)}"></div></div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;text-align:center">
             <div style="background:rgba(255,255,255,0.05);border-radius:6px;padding:6px 4px">
-              <div style="font-size:9px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px">Due Today</div>
-              <div style="font-size:13px;font-weight:800;color:var(--text-primary)">${fmtMoney(dailyDue)}</div>
+              <div style="font-size:9px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px">Clients Due</div>
+              <div style="font-size:13px;font-weight:800;color:var(--text-primary)">${dailyClients.due}</div>
             </div>
             <div style="background:rgba(5,150,105,0.12);border-radius:6px;padding:6px 4px">
-              <div style="font-size:9px;font-weight:700;color:var(--accent-green);text-transform:uppercase;letter-spacing:.4px">Collected</div>
-              <div style="font-size:13px;font-weight:800;color:var(--accent-green)">${fmtMoney(dailyPaid)}</div>
+              <div style="font-size:9px;font-weight:700;color:var(--accent-green);text-transform:uppercase;letter-spacing:.4px">Cleared</div>
+              <div style="font-size:13px;font-weight:800;color:var(--accent-green)">${dailyClients.cleared}</div>
             </div>
             <div style="background:rgba(239,68,68,0.1);border-radius:6px;padding:6px 4px">
-              <div style="font-size:9px;font-weight:700;color:var(--accent-red);text-transform:uppercase;letter-spacing:.4px">Uncollected</div>
-              <div style="font-size:13px;font-weight:800;color:var(--accent-red)">${fmtMoney(Math.max(0,dailyDue-dailyPaid))}</div>
+              <div style="font-size:9px;font-weight:700;color:var(--accent-red);text-transform:uppercase;letter-spacing:.4px">Still Due</div>
+              <div style="font-size:13px;font-weight:800;color:var(--accent-red)">${dailyClients.remaining}</div>
             </div>
           </div>
+          <div style="font-size:11px;color:var(--text-secondary);margin-top:8px">${fmtMoney(dailyPaid)} of ${fmtMoney(dailyDue)} due paid. Rate counts clients whose full due is cleared, as in Officer Performance.</div>
         </div>
         <div class="card">
           <div style="font-size:11px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">📆 Monthly Collection Rate — ${nowM}</div>
@@ -7011,7 +7015,9 @@ async function renderOfficerPerformance(skipLoad=false){
     `;
 
     CollectionTracking.configure({
-      reporting:BriptaReporting,loans:allLoans,schedules:cachedData.schedules||[],repayments:allReps,
+      reporting:BriptaReporting,
+      loans:allLoans.filter(loan=>filteredOfficers.some(officer=>portfolioLoanOwnedByStaff(loan,officer))),
+      schedules:cachedData.schedules||[],repayments:allReps,
       officers:filteredOfficers,dateOf:repaymentBusinessDate,officerOf:canonicalLoanOfficerId,
       branchName,shiftDate:shiftISODate,today:kenyaDateISO(),brand:'Bripta'
     });
