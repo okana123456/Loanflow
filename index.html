@@ -4037,19 +4037,21 @@ async function saveEditLoan(id){
 
 async function deleteLoanConfirm(id,loanNo){
   if(!hasRole('admin'))return toast('Only admins can delete loans','warning');
-  if(!await confirm_(`⚠️ Permanently delete loan ${loanNo}? This will also delete all its schedules, repayments and penalties. This cannot be undone.`))return;
+  if(!await confirm_(`Permanently remove loan ${loanNo} and release its application for a new request? Continue only if no money was given to the client, or the full disbursement was returned. Loans with recorded payments or settled charges cannot be removed.`))return;
+  const reason=(prompt('Reason for removing this loan:')||'').trim();
+  if(!reason)return toast('Enter a reason before removing the loan','warning');
   try{
-    await sb('loan_penalties').delete().eq('loan_id',id);
-    await sb('loan_schedules').delete().eq('loan_id',id);
-    await sb('loan_repayments').delete().eq('loan_id',id);
-    await sb('loans').delete().eq('id',id);
-    await audit('loan_deleted','loans',id,null,{loan_no:loanNo});
+    const{data,error}=await supabaseClient.rpc('bripta_delete_unpaid_loan',{p_loan_id:id,p_reason:reason});
+    if(error)throw error;
+    if(!data?.deleted||String(data.loan_no)!==String(loanNo))throw new Error('The loan removal was not confirmed. Please refresh and check the loan.');
     toast(`Loan ${loanNo} deleted`,'success');
     closeModal();
     // Refresh all sections that depend on loan data
     cachedData.loans=null;
-    await renderDashboard();
-    renderLoans();
+    cachedData.schedules=null;
+    cachedData.repayments=null;
+    if(currentSection==='loans')await renderLoans();
+    else navigateTo(currentSection);
   }catch(e){ toast(e.message,'error'); }
 }
 
