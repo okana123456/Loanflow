@@ -321,7 +321,7 @@ tr:hover{background:rgba(228,210,104,.2)}
 <label class="toggle" title="Toggle light mode"><input type="checkbox" id="themeToggle" onchange="toggleTheme()"><span class="toggle-slider"></span></label>
 <span style="font-size:11px;line-height:24px">Light</span>
 </div>
-<button onclick="openSwitchUserModal()" style="margin-bottom:6px">Switch User</button>
+<button id="staffSwitchButton" onclick="openSwitchUserModal()" style="margin-bottom:6px">Switch User</button>
 <button class="install-app-btn" data-install-app style="display:none;margin-bottom:6px" onclick="installBriptaApp()">Install Bripta app</button>
 <button onclick="handleLogout()">Logout</button>
 </div>
@@ -1867,6 +1867,7 @@ function showApp(){
   $('#appShell').style.display='flex';
   const displayRole = (currentUser.role||'viewer').split(',').map(r => r.replace(/_/g, ' ').toUpperCase()).join(', ');
   $('#sidebarUser').innerHTML=`<strong>${currentUser.name}</strong><br><span class="badge badge-blue" style="max-width:200px;white-space:normal;display:inline-block">${displayRole}</span>`;
+  $('#staffSwitchButton').textContent=hasRole('admin')?'View Staff Dashboards':'Switch User';
   buildSidebar();
 
   // Restore previous section or navigate to default view based on roles
@@ -1877,8 +1878,6 @@ function showApp(){
   const defaultSection=hasRole('admin','branch_manager')?'dashboard'
     :hasRole('cashier')?'repayments'
     :hasRole('loan_officer')?'officer_dashboard':'calculator';
-  const initialSection=savedSection && !(onlyOfficer && savedSection==='dashboard')
-    && !(onlyCashier && savedSection==='dashboard')?savedSection:defaultSection;
   // Wait for the saved/assigned branch before reading portfolio tables. Loading
   // once also avoids an overlapping all-branch read on every sign-in.
   showLoading($('#mainContent'));
@@ -1888,6 +1887,9 @@ function showApp(){
   }).then(()=>{
     if(!currentUser)return;
     buildSidebar();
+    const initialSection=savedSection && !(onlyOfficer && savedSection==='dashboard')
+      && !(onlyCashier && savedSection==='dashboard')
+      && !(savedSection==='expenses'&&!hasPermission('view_expenses'))?savedSection:defaultSection;
     navigateTo(initialSection);
   });
   
@@ -1946,24 +1948,29 @@ function hasRole(...roles){
     return roles.some(r => userRoles.includes(r));
 }
 
+let switchStaffChoices=[];
 async function openSwitchUserModal() {
-    const { data: staff } = await sb('loan_staff').select('*')
+    const { data: staff, error } = await sb('loan_staff').select('id,name,email,role,branch_id,is_active')
         .eq('business_id', currentUser.business_id)
         .eq('is_active', true)
         .not('email', 'is', null);
+    if(error)return toast(error.message,'error');
+    switchStaffChoices=(staff||[]).filter(s=>s.id!==currentUser.id);
+    const admin=hasRole('admin');
         
-    let h = `<h2>Switch User</h2><p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">Select an account to quickly switch sessions.</p><div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto">`;
+    let h = `<h2>${admin?'View staff dashboards':'Switch user'}</h2><p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px">${admin?'Open an officer’s portfolio or a manager’s branch dashboard. Your admin session stays active.':'Sign in with another staff member’s password.'}</p><div style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto">`;
     
-    const otherStaff = (staff||[]).filter(s => s.id !== currentUser.id);
-    if(otherStaff.length === 0) {
+    if(switchStaffChoices.length === 0) {
         h += `<div class="empty-state"><p>No other active users found in this business.</p></div>`;
     } else {
-        otherStaff.forEach(s => {
+        switchStaffChoices.forEach(s => {
             const rList = (s.role||'').replace(/_/g,' ').toUpperCase();
-            h += `<div class="card" style="cursor:pointer;padding:12px;border-color:var(--border);transition:border-color 0.2s" onmouseover="this.style.borderColor='var(--accent-blue)'" onmouseout="this.style.borderColor='var(--border)'" onclick="promptSwitchUser('${s.email}', '${s.name}')">
-                <strong style="display:block;margin-bottom:4px">${s.name}</strong>
-                <span style="font-size:12px;color:var(--text-secondary)">${s.email}</span>
-                <div style="margin-top:6px"><span class="badge badge-blue" style="font-size:9px">${rList}</span></div>
+            const roles=(s.role||'').split(',').map(r=>r.trim());
+            h += `<div class="card" style="padding:12px;border-color:var(--border)">
+                <strong style="display:block;margin-bottom:4px">${escapeHtml(s.name)}</strong>
+                <span style="font-size:12px;color:var(--text-secondary)">${escapeHtml(s.email)}</span>
+                <div style="margin:6px 0"><span class="badge badge-blue" style="font-size:9px">${escapeHtml(rList)}</span></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">${admin&&roles.some(r=>['loan_officer','branch_manager'].includes(r))?`<button class="btn btn-outline btn-sm" onclick="viewStaffDashboard('${s.id}','portfolio')">View portfolio</button>`:''}${admin&&roles.includes('branch_manager')?`<button class="btn btn-outline btn-sm" onclick="viewStaffDashboard('${s.id}','branch')">View branch</button>`:''}${!admin?`<button class="btn btn-outline btn-sm" onclick="promptSwitchUser('${s.id}')">Sign in</button>`:''}</div>
             </div>`;
         });
     }
@@ -1971,21 +1978,37 @@ async function openSwitchUserModal() {
     openModal(h);
 }
 
-function promptSwitchUser(email, name) {
+function viewStaffDashboard(staffId,kind){
+    if(!hasRole('admin'))return toast('Admin access required','warning');
+    const staff=switchStaffChoices.find(s=>s.id===staffId);
+    if(!staff)return toast('Staff account not found','warning');
+    selectedBranchId=staff.branch_id||null;
+    localStorage.setItem('bripta_selected_branch',selectedBranchId||'');
+    cachedData={};briptaBranchOwnershipRefreshPending=true;
+    renderBranchContext();closeModal();
+    if(kind==='portfolio')window._odSelOfficer=staff.id;
+    navigateTo(kind==='branch'?'dashboard':'officer_dashboard');
+}
+
+function promptSwitchUser(staffId) {
+    const staff=switchStaffChoices.find(s=>s.id===staffId);
+    if(!staff)return toast('Staff account not found','warning');
     openModal(`
-        <h2>Sign In as ${name}</h2>
+        <h2>Sign In as ${escapeHtml(staff.name)}</h2>
         <div class="form-group">
-            <label>Password for ${email}</label>
+            <label>Password for ${escapeHtml(staff.email)}</label>
             <input class="input" type="password" id="switchPwd" placeholder="Enter password">
         </div>
         <div class="modal-actions">
             <button class="btn btn-outline" onclick="openSwitchUserModal()">Back</button>
-            <button class="btn btn-primary" onclick="executeSwitchUser('${email}')">Sign In</button>
+            <button class="btn btn-primary" onclick="executeSwitchUser('${staff.id}')">Sign In</button>
         </div>
     `);
 }
 
-async function executeSwitchUser(email) {
+async function executeSwitchUser(staffId) {
+    const staff=switchStaffChoices.find(s=>s.id===staffId);
+    if(!staff)return toast('Staff account not found','warning');
     const pwd = $('#switchPwd').value;
     if(!pwd) return toast('Enter password', 'warning');
     const btn = document.querySelector('.modal-actions .btn-primary');
@@ -1994,12 +2017,12 @@ async function executeSwitchUser(email) {
     // Switching users must also establish a genuine Supabase session.
     try {
         localStorage.removeItem('bripta_offline_auth');
-        const { data, error } = await supabaseClient.auth.signInWithPassword({email, password: pwd});
+        const { data, error } = await supabaseClient.auth.signInWithPassword({email:staff.email, password: pwd});
         if(error) throw error;
         if(!data?.session?.access_token) throw new Error('A secure login session was not created.');
         closeModal();
         await resolveUserRole(data.user, null, pwd);
-        toast(`Switched to ${email}`, 'success');
+        toast(`Signed in as ${staff.name}`, 'success');
     } catch(e) {
         toast(e.message, 'error');
         if(btn) { btn.disabled=false; btn.textContent='Sign In'; }
@@ -2037,6 +2060,10 @@ supabaseClient.auth.onAuthStateChange(async(event,session)=>{
 
 // ═══ NAVIGATION ═══
 function navigateTo(section){
+  if(section==='expenses'&&!hasPermission('view_expenses')){
+    toast('Expense access required','warning');
+    return;
+  }
   currentSection=section;
   try { localStorage.setItem('bripta_last_section', section); } catch(e) {}
   $$('.nav-item').forEach(n=>{n.classList.toggle('active',n.dataset.section===section)});
@@ -7700,7 +7727,7 @@ async function saveBranch(id){const rec={business_id:currentUser.business_id,cod
 async function toggleBranch(id,active){const{error}=await sb('bripta_branches').update({is_active:active,updated_at:new Date().toISOString()}).eq('id',id).eq('business_id',currentUser.business_id).eq('is_head_office',false);if(error)return toast(error.message,'error');await audit(active?'branch_activated':'branch_deactivated','bripta_branches',id,null,{is_active:active});await loadBranchContext();renderBranches()}
 
 async function renderExpenses(page=1){
-  const main=$('#mainContent');if(!hasPermission('view_expenses')&&!hasRole('branch_manager','admin','cashier'))return toast('Expense access required','warning');
+  const main=$('#mainContent');if(!hasPermission('view_expenses'))return toast('Expense access required','warning');
   const filter=appFilters.expenses,bounds=expenseDateBounds(filter);
   if(filter.type==='custom'&&!bounds)return toast('Choose a valid expense date range','warning');
   const{data,error}=await fetchPagedBusinessRows('bripta_expenses',q=>{
@@ -7710,7 +7737,7 @@ async function renderExpenses(page=1){
   if(error){toast(error.message,'error');return}
   const rows=data||[],approved=rows.filter(x=>['approved','paid'].includes(x.status)),pending=rows.filter(x=>x.status==='pending');
   const p=paginate(rows,page);
-  main.innerHTML=`<div class="page-header"><div><h1>Expenses</h1><p style="color:var(--text-secondary)">${selectedBranchId?escapeHtml(branchName(selectedBranchId)):'All Branches'}</p></div>${hasPermission('initiate_expenses')||hasRole('branch_manager')?'<button class="btn btn-primary" onclick="openExpenseModal()">+ New Expense</button>':''}</div>${getDateFilterHtml('expenses')}<div class="kpi-grid"><div class="kpi-card"><div class="kpi-label">Approved Expenses · Selected Period</div><div class="kpi-value">${fmtMoney(approved.reduce((s,x)=>s+Number(x.amount),0))}</div></div><div class="kpi-card"><div class="kpi-label">Pending Approval · Selected Period</div><div class="kpi-value">${pending.length}</div></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>No.</th><th>Branch</th><th>Category</th><th>Description</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>${p.items.map(e=>`<tr><td>${fmtDate(e.expense_date)}</td><td>${escapeHtml(e.expense_no)}</td><td>${escapeHtml(e.bripta_branches?.name||branchName(e.branch_id))}</td><td>${escapeHtml(e.custom_category||e.category)}</td><td>${escapeHtml(e.description)}</td><td><strong>${fmtMoney(e.amount)}</strong></td><td>${statusBadge(e.status)}</td><td><details style="position:relative"><summary class="btn btn-outline btn-sm">⋮</summary><div class="card" style="position:absolute;right:0;z-index:5;min-width:130px;padding:6px"><button class="btn btn-outline btn-sm" onclick='viewExpense(${JSON.stringify(e).replace(/'/g,"&#39;")})'>View</button> ${['draft','pending'].includes(e.status)?`<button class="btn btn-outline btn-sm" onclick='openExpenseModal(${JSON.stringify(e).replace(/'/g,"&#39;")})'>Edit</button>`:''} ${e.status==='pending'&&(hasPermission('approve_expenses')||hasRole('branch_manager'))?`<button class="btn btn-success btn-sm" onclick="decideExpense('${e.id}','approve')">Approve</button><button class="btn btn-danger btn-sm" onclick="decideExpense('${e.id}','reject')">Reject</button>`:''} ${['draft','pending','rejected'].includes(e.status)?`<button class="btn btn-danger btn-sm" onclick="deleteExpense('${e.id}')">Delete</button>`:''}</div></details></td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center">No expenses in this period</td></tr>'}</tbody></table></div>${paginationHtml(p,'renderExpenses')}`;
+  main.innerHTML=`<div class="page-header"><div><h1>Expenses</h1><p style="color:var(--text-secondary)">${selectedBranchId?escapeHtml(branchName(selectedBranchId)):'All Branches'}</p></div>${hasPermission('initiate_expenses')?'<button class="btn btn-primary" onclick="openExpenseModal()">+ New Expense</button>':''}</div>${getDateFilterHtml('expenses')}<div class="kpi-grid"><div class="kpi-card"><div class="kpi-label">Approved Expenses · Selected Period</div><div class="kpi-value">${fmtMoney(approved.reduce((s,x)=>s+Number(x.amount),0))}</div></div><div class="kpi-card"><div class="kpi-label">Pending Approval · Selected Period</div><div class="kpi-value">${pending.length}</div></div></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>No.</th><th>Branch</th><th>Category</th><th>Description</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>${p.items.map(e=>`<tr><td>${fmtDate(e.expense_date)}</td><td>${escapeHtml(e.expense_no)}</td><td>${escapeHtml(e.bripta_branches?.name||branchName(e.branch_id))}</td><td>${escapeHtml(e.custom_category||e.category)}</td><td>${escapeHtml(e.description)}</td><td><strong>${fmtMoney(e.amount)}</strong></td><td>${statusBadge(e.status)}</td><td><details style="position:relative"><summary class="btn btn-outline btn-sm">⋮</summary><div class="card" style="position:absolute;right:0;z-index:5;min-width:130px;padding:6px"><button class="btn btn-outline btn-sm" onclick='viewExpense(${JSON.stringify(e).replace(/'/g,"&#39;")})'>View</button> ${['draft','pending'].includes(e.status)&&hasPermission('initiate_expenses')?`<button class="btn btn-outline btn-sm" onclick='openExpenseModal(${JSON.stringify(e).replace(/'/g,"&#39;")})'>Edit</button>`:''} ${e.status==='pending'&&hasPermission('approve_expenses')?`<button class="btn btn-success btn-sm" onclick="decideExpense('${e.id}','approve')">Approve</button><button class="btn btn-danger btn-sm" onclick="decideExpense('${e.id}','reject')">Reject</button>`:''} ${['draft','pending','rejected'].includes(e.status)&&hasPermission('initiate_expenses')?`<button class="btn btn-danger btn-sm" onclick="deleteExpense('${e.id}')">Delete</button>`:''}</div></details></td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center">No expenses in this period</td></tr>'}</tbody></table></div>${paginationHtml(p,'renderExpenses')}`;
 }
 function expenseCategories(){return [
   'fuel','airtime','rent','salaries','transport','office_supplies','repairs','utilities','imprest',
@@ -7751,12 +7778,13 @@ async function renderStaff(){
     main.innerHTML=`
       <div class="page-header"><h1>Staff Management</h1><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-outline" onclick="openPortfolioHandover()">Portfolio Handover</button><button class="btn btn-primary" onclick="openAddStaffModal()">+ Add Staff</button></div></div>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Email/Phone</th><th>Branch</th><th>Role</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead><tbody>
-      ${activeStaff.map(s=>`<tr><td><strong>${s.name}</strong></td><td>${s.email||s.phone||'-'}</td><td>${escapeHtml(s.bripta_branches?.name||'Unassigned')}</td><td><span class="badge badge-blue" style="max-width:150px;white-space:normal;display:inline-block">${(s.role||'').replace(/_/g,' ').toUpperCase()}</span></td><td><span class="badge badge-green">Active</span></td><td>${fmtDateTime(s.last_login)}</td><td><button class="btn btn-outline btn-sm" onclick="editStaff('${s.id}')">Edit</button> ${(s.role||'').split(',').map(r=>r.trim()).includes('branch_manager')?`<button class="btn btn-primary btn-sm" onclick="promoteBranchManager('${s.id}')">Make Admin</button>`:''}</td></tr>`).join('')}
+      ${activeStaff.map(s=>`<tr><td><strong>${s.name}</strong></td><td>${s.email||s.phone||'-'}</td><td>${escapeHtml(s.bripta_branches?.name||'Unassigned')}</td><td><span class="badge badge-blue" style="max-width:150px;white-space:normal;display:inline-block">${(s.role||'').replace(/_/g,' ').toUpperCase()}</span></td><td><span class="badge badge-green">Active</span></td><td>${fmtDateTime(s.last_login)}</td><td><button class="btn btn-outline btn-sm" onclick="editStaff('${s.id}')">Edit</button></td></tr>`).join('')}
       </tbody></table></div>
       ${formerStaff.length?`<details class="card" style="margin-top:12px"><summary>Former staff (${formerStaff.length})</summary><div style="margin-top:10px;font-size:13px">${formerStaff.map(s=>`<div>${escapeHtml(s.name)} — ${escapeHtml(s.bripta_branches?.name||'Unassigned')} — access inactive ${s.auth_user_id?`<button class="btn btn-danger btn-sm" onclick="retireStaff('${s.id}')">Complete login removal</button>`:''}</div>`).join('')}</div></details>`:''}
       <div class="card" style="margin-top:20px"><h3 style="font-size:14px;margin-bottom:8px">Role Permissions</h3>
         <div style="font-size:13px;display:grid;grid-template-columns:1fr 1fr;gap:4px">
-          <div><span class="badge badge-blue">admin</span> Full access (Manager)</div>
+          <div><span class="badge badge-blue">admin</span> Full business access</div>
+          <div><span class="badge badge-blue">branch_manager</span> Manage assigned branch</div>
           <div><span class="badge badge-blue">loan_officer</span> Manage own clients & applications</div>
           <div><span class="badge badge-blue">cashier</span> Record repayments (Cashier/Accountant)</div>
           <div><span class="badge badge-blue">viewer</span> Read-only (Customer Support)</div>
