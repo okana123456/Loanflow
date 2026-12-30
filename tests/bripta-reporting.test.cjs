@@ -70,11 +70,11 @@ assert.ok(rendered.includes("openPaymentModal('a')"));assert.ok(rendered.include
 console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/PAR, due-client grouping, audit names, HTML syntax and rendered payment actions.');
 // Exercise the real dashboard templates, with no network or financial writes.
 (async()=>{
-  const main={innerHTML:''};const errors=[];
+  const main={innerHTML:''};const errors=[];const loaded=[];
   Object.assign(context,{
     $:()=>main,document:{getElementById:()=>null},charts:{},currentUser:{id:'juma',business_id:'BIZ-B3F5E5D9',name:'Juma Gad',role:'admin'},
     selectedBranchId:null,cachedData:{loans:loans.map(l=>({...l,loan_officer_id:'juma'})),schedules,repayments:[],applications:[],clients:[],staff:[{id:'juma',name:'Juma Gad',role:'loan_officer',is_active:true}]},
-    loadBriptaTables:async()=>{},ensureBriptaOfficerRoster:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',kenyaDateISO:()=> '2026-10-02',shiftISODate:(d,n)=>d,repaymentBusinessDate:date,
+    loadBriptaTables:async tables=>loaded.push(tables),ensureBriptaOfficerRoster:async()=>{},today:()=> '2026-10-02',localISODate:()=> '2026-10-02',kenyaDateISO:()=> '2026-10-02',shiftISODate:(d,n)=>d,repaymentBusinessDate:date,
     fmtDate:x=>x,fmtLongDate:x=>x,statusBadge:x=>x,branchName:()=> 'Migori',getDateFilterHtml:()=>'',appFilters:{dashboard:{type:'this_month'}},
     filterByDate:rows=>rows,toast:message=>errors.push(message)
   });
@@ -87,6 +87,8 @@ console.log('PASS: period allocation, cutoff dates, completed loans, client BQ/P
     await context[name]();
     assert.deepEqual(errors,[],name+' must render without runtime errors');
     assert.ok(main.innerHTML.includes('Dashboard'));
+    if(name==='renderDashboard')assert.deepEqual(Array.from(loaded[0]),['loan_clients','loans','loan_schedules','loan_repayments'],
+      'dashboard must not fetch unused applications');
     if(name==='renderOfficerPerformance'){
       assert.ok(main.innerHTML.includes('TOTALS'));
       assert.ok(main.innerHTML.includes('50.0%'));

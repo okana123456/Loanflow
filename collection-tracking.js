@@ -148,8 +148,15 @@
     ${renderTable('Daily collection rate',date,daily,'daily')}
     ${renderTable('Prepayment rate for next-day dues',tomorrow,prepayment,'prepayment')}`;
   }
-  function download(kind){
-    if(!dashboard||!['daily','prepayment'].includes(kind)||typeof XLSX==='undefined')return;
+  async function download(kind){
+    if(!dashboard||!['daily','prepayment'].includes(kind))return;
+    try{
+      if(typeof root.ensureExcelLibrary==='function')await root.ensureExcelLibrary();
+    }catch(error){
+      if(typeof root.toast==='function')root.toast(error.message,'error');
+      return;
+    }
+    if(typeof XLSX==='undefined')return;
     const dueDate=kind==='daily'?selectedDate:dashboard.shiftDate(selectedDate,1);
     const sheet=XLSX.utils.json_to_sheet(exportRows[kind]);
     for(let index=0;index<exportRows[kind].length;index++){

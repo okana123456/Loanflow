@@ -13,10 +13,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3/dist/jspdf.plugin.autotable.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{
 --bg-dark:#fffbe9;--bg-card:#ffffff;--sidebar:#e4d268;--border:#cbbf88;
@@ -440,6 +436,47 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, 
 });
 let sb = (table) => supabaseClient.from(table);
 
+// Excel is only needed for import/export. Keep it off the sign-in and dashboard path.
+let briptaExcelLibraryPromise;
+function ensureExcelLibrary(){
+  if(window.XLSX)return Promise.resolve(window.XLSX);
+  if(!briptaExcelLibraryPromise){
+    const load=src=>new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src=src;
+      script.onload=()=>window.XLSX?resolve(window.XLSX):reject(new Error('Excel library unavailable'));
+      script.onerror=()=>reject(new Error('Excel library unavailable'));
+      document.head.appendChild(script);
+    });
+    briptaExcelLibraryPromise=load('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js')
+      .catch(()=>load('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'))
+      .catch(()=>{throw new Error('Could not load the Excel library. Check your connection and retry.');})
+      .finally(()=>{if(!window.XLSX)briptaExcelLibraryPromise=null;});
+  }
+  return briptaExcelLibraryPromise;
+}
+
+let briptaPdfLibraryPromise;
+function ensurePdfLibrary(){
+  if(window.jspdf?.jsPDF?.API?.autoTable)return Promise.resolve(window.jspdf.jsPDF);
+  if(!briptaPdfLibraryPromise){
+    const load=src=>new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src=src;
+      script.onload=resolve;
+      script.onerror=()=>reject(new Error('Could not load the PDF library. Check your connection and retry.'));
+      document.head.appendChild(script);
+    });
+    briptaPdfLibraryPromise=(async()=>{
+      if(!window.jspdf?.jsPDF)await load('https://cdn.jsdelivr.net/npm/jspdf@2/dist/jspdf.umd.min.js');
+      if(!window.jspdf?.jsPDF?.API?.autoTable)await load('https://cdn.jsdelivr.net/npm/jspdf-autotable@3/dist/jspdf.plugin.autotable.min.js');
+      if(!window.jspdf?.jsPDF?.API?.autoTable)throw new Error('PDF library unavailable');
+      return window.jspdf.jsPDF;
+    })().catch(error=>{briptaPdfLibraryPromise=null;throw error;});
+  }
+  return briptaPdfLibraryPromise;
+}
+
 // ═══ STATE ═══
 let currentUser = null;
 let currentSection = 'dashboard';
@@ -792,7 +829,7 @@ async function refreshBriptaReports(section,button){
     const tables=section==='repayments'
       ? ['loan_clients','loans','loan_repayments']
       : section==='dashboard'
-        ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_applications']
+        ? ['loan_clients','loans','loan_repayments','loan_schedules']
       : section==='officer_dashboard'||section==='officer_performance'
         ? ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications']
         : ['loan_clients','loans','loan_repayments','loan_schedules','loan_staff','loan_applications'];
@@ -2251,12 +2288,11 @@ async function renderDashboard(skipLoad=false){
   if(!currentUser?.business_id) return;
   try{
     const todayFetch=today();
-    if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_schedules','loan_repayments','loan_applications']);
+    if(!skipLoad)await loadBriptaTables(['loan_clients','loans','loan_schedules','loan_repayments']);
     const allLoans=(cachedData.loans||[]).slice();
     const allScheds=(cachedData.schedules||[]).slice();
     const todayScheds=allScheds.filter(s=>s.due_date===todayFetch);
     const allReps=(cachedData.repayments||[]).slice();
-    const allApps=(cachedData.applications||[]).slice();
     const allClients=(cachedData.clients||[]).map(c=>({id:c.id,created_at:c.created_at,notes:c.notes}));
     const f = appFilters.dashboard;
     const todayStr = today();
@@ -2264,7 +2300,6 @@ async function renderDashboard(skipLoad=false){
     // Dynamically filter EVERYTHING based on the date picker
     const filteredDisbursed = filterByDate(allLoans.filter(l=>l.disbursement_date), 'disbursement_date', f);
     const filteredReps = filterByDate(allReps, repaymentBusinessDate, f);
-    const filteredApps = filterByDate(allApps, 'created_at', f);
     const filteredClients = filterByDate(allClients.filter(c=>c.created_at), 'created_at', f);
     const filteredScheds = filterByDate(allScheds.filter(s=>s.due_date), 'due_date', f);
 
@@ -3129,6 +3164,7 @@ async function confirmTransferClient(clientId, clientName){
 
 async function exportClientsExcel(){
   try{
+    await ensureExcelLibrary();
     // Fetch enriched client data with loan info and officer info
     const[{data:clients},{data:loans},{data:staff}]=await Promise.all([
       sb('loan_clients').select('*').eq('business_id',currentUser.business_id).order('created_at',{ascending:false}),
@@ -4262,6 +4298,7 @@ async function downloadPaymentStatementPdf(loanId){
     const procFeeBalance=Math.max(0,Number((procFee-procFeePaid).toFixed(2)));
     const client=loan.loan_clients||{};
     const statusText=balance<=0.01?'PAID IN FULL':'BALANCE OUTSTANDING';
+    await ensurePdfLibrary();
     const{jsPDF}=window.jspdf;
     const doc=new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
     const navy=[15,28,52];
@@ -4363,6 +4400,7 @@ async function downloadPaymentStatementPdf(loanId){
 }
 
 async function exportLoanPDF(id){
+  try{await ensurePdfLibrary();}catch(error){return toast(error.message,'error');}
   const{data:loan}=await sb('loans').select('*').eq('id',id).single();
   const{data:schedules}=await sb('loan_schedules').select('*').eq('loan_id',id).order('installment_no');
   const{data:payments}=await sb('loan_repayments').select('*').eq('loan_id',id).order('payment_date',{ascending:true});
@@ -4393,6 +4431,10 @@ async function renderRepayments(page=1){
   repPage=page;const main=$('#mainContent');
   main.innerHTML='<div class="loading-overlay"><div class="spinner"></div><p>Loading repayments…</p></div>';
   try{
+    const canPay = hasRole('admin','branch_manager','cashier');
+    const queuePromise=canPay
+      ? Promise.resolve(sb('mpesa_callback_queue').select('*').eq('confirmed',false).order('created_at',{ascending:false}))
+      : Promise.resolve({data:[]});
     await loadBriptaTables(['loan_clients','loans','loan_repayments']);
     const reps=(cachedData.repayments||[]).slice().sort((a,b)=>{
       const bd=String(b.payment_date||'').localeCompare(String(a.payment_date||''));
@@ -4424,13 +4466,12 @@ async function renderRepayments(page=1){
     
     const periodTotal = filteredReps.reduce((s,r)=>s+Number(r.amount||0),0);
 
-    const canPay = hasRole('admin','branch_manager','cashier');
     // Pending M-Pesa confirmation queue is an admin/cashier action item —
     // not relevant for loan officers who are only tracking their own
     // collections, so skip fetching it for them entirely.
     let myQueue = [];
     if(canPay){
-      const{data:mpesaQueue}=await sb('mpesa_callback_queue').select('*').eq('confirmed',false).order('created_at',{ascending:false});
+      const{data:mpesaQueue}=await queuePromise;
       myQueue = (mpesaQueue||[]).filter(q => q.business_short_code === currentUser.business_id || !q.business_short_code);
     }
     main.innerHTML=`
@@ -4988,6 +5029,7 @@ async function savePayment(){
 }
 
 async function printReceipt(id){
+  try{await ensurePdfLibrary();}catch(error){return toast(error.message,'error');}
   const{data:rep}=await sb('loan_repayments').select('*,loans(outstanding_balance)').eq('id',id).single();
   if(!rep)return;
   const{data:loanPayments}=await sb('loan_repayments').select('id,loan_id,amount,payment_date,created_at').eq('loan_id',rep.loan_id);
@@ -5013,7 +5055,8 @@ async function printReceipt(id){
   doc.save(`Receipt_${rep.receipt_no}.pdf`);toast('Receipt downloaded','success');
 }
 
-function exportRepaymentsExcel(){
+async function exportRepaymentsExcel(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const data=visibleRepayments.map(r=>{
     const notes=(r.notes||'').toLowerCase();
     const isProcFee=notes.includes('processing fee')||Number(r.registration_fee_portion||0)>0||Number(r.processing_fee_portion||0)>0;
@@ -5486,7 +5529,8 @@ function officerExportTag(snapshot){
   return String(snapshot.officerId?snapshot.officerName:'All_Officers')
     .trim().replace(/\s+/g,'_').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,50)||'Officer';
 }
-function downloadDuesExcel(){
+async function downloadDuesExcel(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const snap=window._overdueSnapshot;
   if(!snap){toast('No data to download','error');return;}
   const startDate=snap.asOfDuesStartDate||snap.asOfDuesDate||snap.asOfDate;
@@ -5519,7 +5563,8 @@ function downloadDuesExcel(){
   toast('Dues report downloaded!','success');
 }
 
-function downloadMissedExcel(){
+async function downloadMissedExcel(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const snap=window._overdueSnapshot;
   if(!snap||!snap.missedRows){toast('No data to download','error');return;}
   const{asOfDate,missedRows}=snap;
@@ -5544,7 +5589,8 @@ function downloadMissedExcel(){
   toast('Missed installments report downloaded!','success');
 }
 
-function downloadArrearsSummaryExcel(){
+async function downloadArrearsSummaryExcel(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const snap=window._overdueSnapshot;
   if(!snap||!snap.overdueLoans){toast('No data to download','error');return;}
   const{asOfDate,overdueLoans}=snap;
@@ -5962,7 +6008,7 @@ async function previewReport(id){
 async function downloadReport(id){
   toast('Generating report...','info');
   try{
-    const data=await loadReportData(id);
+    const [data]=await Promise.all([loadReportData(id),ensureExcelLibrary()]);
     if(!data)return toast('Report not available','warning');
     const ws=XLSX.utils.json_to_sheet(data.rows.map(r=>{const o={};data.cols.forEach(c=>{o[c]=r[c]??''});return o;}));
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Report');
@@ -6847,7 +6893,8 @@ async function confirmSuspenseMatch(entryId, entryType, amount, ref){
 }
 
 
-function downloadOfficerPerformanceReport(){
+async function downloadOfficerPerformanceReport(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const rows = window._perfRows || [];
   if(!rows.length) return toast('No data to download','warning');
   const nowM = localISODate().slice(0,7);
@@ -8087,7 +8134,8 @@ function updateCalc(){
   `;
 }
 
-function downloadCalcExcel(){
+async function downloadCalcExcel(){
+  try{await ensureExcelLibrary();}catch(error){return toast(error.message,'error');}
   const data=lastCalcSchedule.map(s=>({'#':s.no,Principal:Number(s.principal.toFixed(2)),Interest:Number(s.interest.toFixed(2)),Installment:Number(s.total.toFixed(2)),Balance:Number(s.balance.toFixed(2))}));
   const ws=XLSX.utils.json_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Schedule');XLSX.writeFile(wb,'Bripta_Loan_Schedule.xlsx');
   toast('Downloaded','success');
@@ -8417,7 +8465,6 @@ async function handleExcelImport(ev){
   if(!file)return;
   if(!hasRole('admin'))return toast('Admin access required','warning');
   if(!currentUser?.business_id)return toast('No business context','error');
-  if(typeof XLSX==='undefined')return toast('Excel library not loaded yet, please retry in a moment','error');
 
   const statusEl=document.getElementById('importStatus');
   const progBox=document.getElementById('importProgressBox');
@@ -8432,7 +8479,7 @@ async function handleExcelImport(ev){
 
   let rows;
   try{
-    const buf=await file.arrayBuffer();
+    const [buf]=await Promise.all([file.arrayBuffer(),ensureExcelLibrary()]);
     const wb=XLSX.read(buf,{type:'array',cellDates:true});
     if(!wb.SheetNames.includes('IMPORT_TEMPLATE'))throw new Error('Sheet "IMPORT_TEMPLATE" not found in workbook');
     const ws=wb.Sheets['IMPORT_TEMPLATE'];
