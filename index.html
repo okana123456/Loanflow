@@ -1348,7 +1348,7 @@ function isBeforeServiceBillingStart(){
   return localISODate() < SERVICE_BILLING_FIRST_REMINDER_DATE;
 }
 function isServiceBillingUser(){
-  return !!currentUser && hasRole('admin','branch_manager');
+  return !!currentUser && hasRole('admin');
 }
 function serviceBillingCacheKey(){
   return `loanflow_service_billing_${currentUser?.business_id || 'none'}_${serviceBillingMonth()}`;
